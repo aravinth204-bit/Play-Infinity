@@ -3,6 +3,7 @@ import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react'
 import ReactPlayer from 'react-player';
 import { Home, Music, Search, User, Play, Pause, SkipBack, SkipForward, Heart, MoreHorizontal, MoreVertical, ArrowLeft, Shuffle, Repeat, Upload, List, Headphones, Book, Download, Clock, Settings, LogOut, Bell, ChevronRight, ChevronUp, ChevronDown, Plus, X, FolderPlus, Mic2, Share2, Wifi, WifiOff, History, Gauge, CheckCircle2, Camera, Instagram, Flame, Award, BarChart2, Trash2, FileText } from 'lucide-react';
 import { formatTime } from './utils';
+import { filterSongs, hasWord, isLikelySameSong, normalizeTitleKey } from './songFilters';
 import { toPng } from 'html-to-image';
 
 const AnimatedHeart = ({ isFavorite, onClick, className = '', size = 16 }) => {
@@ -106,6 +107,14 @@ const cleanTitle = (title = '') => {
   return title.replace(/\s*\[[^\]]*\]|\([^)]*\)\s*/g, '').replace(/official|video|audio|lyric|lyrics/gi, '').trim();
 };
 
+// Throws on any failure, so callers never mistake an error for "no songs"
+const searchSongs = async (query) => {
+  const res = await fetch(`https://play-infinity.vercel.app/api/search?q=${encodeURIComponent(query)}`);
+  if (!res.ok) throw new Error(`Search failed: ${res.status}`);
+  const data = await res.json();
+  return Array.isArray(data) ? data : (data.videos || []);
+};
+
 const GENRE_CHIPS = [
   { label: 'Trending', query: 'latest trending hit songs tamil audio' },
   { label: 'Melodies', query: 'evergreen melody hit songs tamil audio' },
@@ -135,7 +144,8 @@ export default function App() {
   const playErrorCountRef = useRef(0);
   const loadFailedRef = useRef(false);
   const sessionPlayedIds = useRef(new Set());
-  const playedTitleTokenSetsRef = useRef([]);
+  const playedTitlesRef = useRef([]);
+  const searchIdRef = useRef(0);
   // Stack of songs played — for the ⏮ Previous button to navigate back
   const playHistoryStack = useRef([]);
   const [trendingSongs, setTrendingSongs] = useState([]);
@@ -179,11 +189,10 @@ export default function App() {
   const [activeCategory, setActiveCategory] = useState('All');
 
   // Additional feature states
-  const [sleepTimer, setSleepTimer] = useState(null);
+  const [sleepEndsAt, setSleepEndsAt] = useState(null); // timestamp in ms, null = off
   const [sleepMinutesLeft, setSleepMinutesLeft] = useState(0);
   const [showSleepModal, setShowSleepModal] = useState(false);
   const [lyricsView, setLyricsView] = useState(null); // { song, text } — text: undefined = loading, null = not found
-  const sleepTimerRef = useRef(null);
 
   // Desktop right panel tab: 'info' | 'lyrics'
   const [desktopRightTab, setDesktopRightTab] = useState('info');
@@ -303,58 +312,6 @@ export default function App() {
   useEffect(() => {
     if (progress > 0) localStorage.setItem('savedProgress', progress.toString());
   }, [progress]);
-
-  // ──────────────────────────────────────────────────────
-  // FEATURE: Tamil-only filter — block non-Tamil songs
-  // ──────────────────────────────────────────────────────
-  const NON_TAMIL_KEYWORDS = [
-    // Hindi indicators
-    'hindi', 'bollywood', 'bhojpuri', 'rajasthani', 'haryanvi', 'punjabi', 'urdu',
-    // Telugu
-    'telugu', 'tollywood', 'andhra',
-    // Malayalam
-    'malayalam', 'mollywood',
-    // Kannada
-    'kannada', 'sandalwood',
-    // Other
-    'sinhala', 'korean', 'naa songs', 'naa oru', 'naa peru'
-  ];
-
-  const isTamilSong = (song) => {
-    const text = ((song.title || '') + ' ' + (song.artist || '') + ' ' + (song.channelTitle || '')).toLowerCase();
-    return !NON_TAMIL_KEYWORDS.some(kw => text.includes(kw));
-  };
-
-  const applyTamilFilter = (songs) => songs.filter(isTamilSong);
-
-  const applyBaseFilter = (songs) => {
-    const BLOCKED_WORDS = [
-      'jukebox', 'mashup', 'collection', 'nonstop', 'full album', 'short',
-      'reels', 'reel', 'status', 'teaser', 'trailer', 'karaoke',
-      'whatsapp', 'ringtone', '8d', 'podcast', 'reaction',
-      'cover', 'promo', 'making of', 'behind the scenes', 'top 10', 'top 50',
-      'best of', 'all songs', 'hit list', 'audio jukebox', 'songs list'
-    ];
-
-    // Specifically block News and Entertainment gossip channels / keywords
-    const BLOCKED_CHANNELS_AND_NEWS = [
-      'news', 'glitz', 'galatta', 'behindwoods', 'polimer', 'thanthi', 'puthiya thalaimurai',
-      'sun tv', 'vijay tv', 'zee tamil', 'kalaignar', 'captain tv', 'jebam', 'seithigal',
-      'cinema vikatan', 'indiaglitz', 'valai pechu', 'rednool', 'touring talkies',
-      'press meet', 'interview', 'speech', 'audio launch', 'public review'
-    ];
-
-    return songs.filter(s => {
-      const title = (s.title || '').toLowerCase();
-      const artist = (s.artist || s.channelTitle || '').toLowerCase();
-      const combinedTxt = title + ' ' + artist;
-
-      if (BLOCKED_WORDS.some(kw => title.includes(kw))) return false;
-      if (BLOCKED_CHANNELS_AND_NEWS.some(kw => combinedTxt.includes(kw))) return false;
-      return true;
-    });
-  };
-
 
   // ──────────────────────────────────────────────────────
   // FEATURE: Music Director Collections
@@ -544,26 +501,24 @@ export default function App() {
         setDirectorLoading(false);
         return;
       }
-      const apiEndpoint = 'https://play-infinity.vercel.app/api/search';
       // Use multi-query parallel fetch if queries array exists, else fall back to single query
       const queryList = director.queries || [director.query];
       const results = await Promise.allSettled(
         queryList.map(q => {
           // Force strictly Tamil audio, block other languages and junk formats
           const strictQuery = `${q} tamil audio song -telugu -hindi -malayalam -kannada -status -shorts -reels -jukebox -mashup -nonstop`;
-          return fetch(`${apiEndpoint}?q=${encodeURIComponent(strictQuery)}`)
-            .then(r => r.json())
-            .then(d => Array.isArray(d) ? d : (d.videos || []))
-            .catch(() => [])
+          return searchSongs(strictQuery);
         })
       );
+
+      if (results.every(r => r.status === 'rejected')) throw results[0].reason;
 
       // Flatten all results and shuffle heavily to mix different movies up
       let rawPool = results.flatMap(r => r.status === 'fulfilled' ? r.value : []);
       rawPool = rawPool.sort(() => 0.5 - Math.random());
 
       // Apply strict Tamil + quality filter first
-      rawPool = applyBaseFilter(applyTamilFilter(rawPool));
+      rawPool = filterSongs(rawPool);
 
       // Deduplicate by ID, normalized title, and similarity (prevent same song)
       const seenIds = new Set();
@@ -592,10 +547,11 @@ export default function App() {
         if (combined.length >= 25) break;
       }
 
-      sessionStorage.setItem(cacheKey, JSON.stringify(combined));
+      if (combined.length > 0) sessionStorage.setItem(cacheKey, JSON.stringify(combined));
       setDirectorSongs(combined);
     } catch (err) {
       console.error('Director songs fetch error:', err);
+      showToast('Could not load songs. Please try again.', 'error');
     } finally {
       setDirectorLoading(false);
     }
@@ -655,82 +611,6 @@ export default function App() {
       };
       img.onerror = () => resolve('#8cd92b');
     });
-  };
-
-  const normalizeTitleKey = (title = '') => {
-    const stopWords = new Set([
-      'official', 'video', 'audio', 'lyric', 'lyrics', 'song', 'songs', 'full', 'hd', '4k', 'version',
-      'sad', 'mix', 'remix', 'slowed', 'reverb', 'topic', 'movie', 'film', 'tamil', 'telugu', 'hindi',
-      'malayalam', 'kannada', 'jukebox', 'shorts'
-    ]);
-
-    return title
-      .toLowerCase()
-      .replace(/\[[^\]]*\]|\([^)]*\)/g, ' ')
-      .replace(/[^\p{L}\p{N} ]/gu, ' ')
-      .split(/\s+/)
-      .filter(word => word && word.length > 2 && !stopWords.has(word))
-      .join(' ');
-  };
-
-  const titleTokenSet = (title = '') => new Set(normalizeTitleKey(title).split(' ').filter(Boolean));
-
-  const tokenSimilarity = (aSet, bSet) => {
-    if (!aSet || !bSet || aSet.size === 0 || bSet.size === 0) return 0;
-    let overlap = 0;
-    for (const word of aSet) {
-      if (bSet.has(word)) overlap++;
-    }
-    return overlap / Math.min(aSet.size, bSet.size);
-  };
-
-  const isLikelySameSong = (candidateTitle = '', currentTitle = '') => {
-    const aWords = titleTokenSet(candidateTitle);
-    const bWords = titleTokenSet(currentTitle);
-    if (aWords.size === 0 || bWords.size === 0) return false;
-
-    // Exact token overlap
-    let overlapCount = 0;
-    for (const w of aWords) {
-      if (bWords.has(w)) overlapCount++;
-    }
-
-    // Fuzzy prefix/substring matching — catches spelling variants like
-    // "mallapuru" vs "mallapur", "thiruchitrambalam" vs "thiruchitrambala"
-    let fuzzyOverlap = 0;
-    for (const w of aWords) {
-      for (const v of bWords) {
-        if (w === v) continue; // already counted above
-        const longer = w.length > v.length ? w : v;
-        const shorter = w.length > v.length ? v : w;
-        // One starts with the other AND shorter is at least 4 chars long
-        if (shorter.length >= 4 && longer.startsWith(shorter)) {
-          fuzzyOverlap++;
-          break;
-        }
-      }
-    }
-
-    const totalOverlap = overlapCount + fuzzyOverlap;
-    const similarity = tokenSimilarity(aWords, bWords);
-
-    // Match if: >=2 overlapping words (incl. fuzzy), or high similarity,
-    // or: 1 fuzzy match + both titles clearly share same lead word
-    return (
-      (totalOverlap >= 2 && (overlapCount + fuzzyOverlap) / Math.min(aWords.size, bWords.size) >= 0.4) ||
-      similarity >= 0.65 ||
-      (fuzzyOverlap >= 1 && overlapCount >= 1)
-    );
-  };
-
-  const addPlayedTitleTokens = (title = '') => {
-    const tokens = titleTokenSet(title);
-    if (tokens.size === 0) return;
-
-    const alreadyExists = playedTitleTokenSetsRef.current.some(existing => tokenSimilarity(existing, tokens) >= 0.8);
-    if (alreadyExists) return;
-
-    playedTitleTokenSetsRef.current = [tokens, ...playedTitleTokenSetsRef.current].slice(0, 80);
   };
 
   // ── PREMIUM: High-Res Album Art Helper ─────────────────────────────────────
@@ -825,25 +705,20 @@ export default function App() {
   };
 
   useEffect(() => {
-    if (sleepTimer) {
-      setSleepMinutesLeft(sleepTimer);
-      sleepTimerRef.current = setInterval(() => {
-        setSleepMinutesLeft(prev => {
-          if (prev <= 1) {
-            clearInterval(sleepTimerRef.current);
-            setIsPlaying(false);
-            setSleepTimer(null);
-            return 0;
-          }
-          return prev - 1;
-        });
-      }, 60000); // 1 minute
-    } else {
-      if (sleepTimerRef.current) clearInterval(sleepTimerRef.current);
-      setSleepMinutesLeft(0);
-    }
-    return () => clearInterval(sleepTimerRef.current);
-  }, [sleepTimer]);
+    if (!sleepEndsAt) return;
+    // Compare with the clock: background tabs slow intervals down
+    const tick = () => {
+      const left = Math.ceil((sleepEndsAt - Date.now()) / 60000);
+      setSleepMinutesLeft(Math.max(left, 0));
+      if (left <= 0) {
+        setIsPlaying(false);
+        setSleepEndsAt(null);
+      }
+    };
+    tick();
+    const interval = setInterval(tick, 1000);
+    return () => clearInterval(interval);
+  }, [sleepEndsAt]);
 
 
 
@@ -855,19 +730,13 @@ export default function App() {
           setTrendingSongs(JSON.parse(cached));
           return;
         }
-        const apiEndpoint = `https://play-infinity.vercel.app/api/search`;
         // Fetch actual 2024-2025 trending Tamil film songs — strict exclusions
         const trendingQuery = 'trending tamil songs 2024 2025 Anirudh Yuvan GV Prakash Sid Sriram -jukebox -mashup -nonstop -shorts -reels -status -interview -teaser -trailer -ringtone -whatsapp';
-        const res = await fetch(`${apiEndpoint}?q=${encodeURIComponent(trendingQuery)}`);
-        const data = await res.json();
-        let songsList = Array.isArray(data) ? data : (data.videos || []);
-
-        // Strict Tamil-only + base quality filter
-        songsList = applyBaseFilter(applyTamilFilter(songsList));
+        const songsList = filterSongs(await searchSongs(trendingQuery));
 
         const shuffled = songsList.sort(() => 0.5 - Math.random()).slice(0, 20);
         setTrendingSongs(shuffled);
-        sessionStorage.setItem('trendingSongs_v2', JSON.stringify(shuffled));
+        if (shuffled.length > 0) sessionStorage.setItem('trendingSongs_v2', JSON.stringify(shuffled));
       } catch (err) {
         console.error("Fetch trending error:", err);
         if (window.location.protocol.startsWith('http')) {
@@ -909,24 +778,23 @@ export default function App() {
     if (!q.trim()) return;
     setActiveTab('Search');
     setLoading(true);
+    const searchId = ++searchIdRef.current;
     try {
-      const apiEndpoint = `https://play-infinity.vercel.app/api/search`;
-      const res = await fetch(`${apiEndpoint}?q=${encodeURIComponent(q + ' tamil song')}`);
-      const data = await res.json();
-      let results = Array.isArray(data) ? data : (data.videos || []);
-      results = applyBaseFilter(applyTamilFilter(results));
+      const results = filterSongs(await searchSongs(q + ' tamil song'), q);
+      if (searchId !== searchIdRef.current) return; // a newer search has started
       setSongs(results);
+      if (results.length === 0) showToast('No songs found', 'info');
     } catch (err) {
       console.error(err);
+      if (searchId === searchIdRef.current) showToast('Search failed. Please try again.', 'error');
     } finally {
-      setLoading(false);
+      if (searchId === searchIdRef.current) setLoading(false);
     }
   };
 
   const fetchQueue = async (song) => {
     setIsFetchingQueue(true);
     try {
-      const apiEndpoint = `https://play-infinity.vercel.app/api/search`;
       const currentSongTitle = (song.title || '').toLowerCase();
       const searchLower = searchQuery.toLowerCase();
       const combinedText = `${currentSongTitle} ${searchLower}`;
@@ -939,7 +807,7 @@ export default function App() {
       const devotionalWords = ['devotional', 'bhakti', 'murugan', 'amman', 'vinayagar', 'ayyappan', 'suprabhatam', 'kovil', 'god', 'prayer'];
       const motivationalWords = ['motivational', 'motivation', 'workout', 'gym', 'inspire', 'inspiring', 'energetic', 'energy', 'power', 'powerful', 'hustle', 'grind', 'winner', 'success', 'champion', 'fighter', 'rise', 'beast', 'unstoppable', 'fire', 'sivakasi', 'vijay antony', 'theri bgm', 'mass bgm', 'theme'];
 
-      const matches = (words) => words.some(w => combinedText.includes(w));
+      const matches = (words) => words.some(w => hasWord(combinedText, w));
       const rawArtist = (song.artist || '').replace(/ - topic|vevo|official|music/gi, '').split(',')[0].trim();
       const artist = rawArtist.length > 2 && rawArtist.toLowerCase() !== 'various artists' ? rawArtist : '';
       const shuffleArr = (arr) => arr.sort(() => 0.5 - Math.random());
@@ -1052,20 +920,13 @@ export default function App() {
         ]);
       }
 
-      // Pick 5 random queries from the large pool (different every call)
-      const queryList = fullQueryPool.slice(0, 5);
+      // Pick 3 random queries from the large pool (different every call)
+      const queryList = fullQueryPool.slice(0, 3);
 
-      const fetchResults = await Promise.allSettled(
-        queryList.map(q =>
-          fetch(`${apiEndpoint}?q=${encodeURIComponent(q)}&_t=${Date.now()}`)
-            .then(r => r.json())
-            .then(d => Array.isArray(d) ? d : (d.videos || []))
-            .catch(() => [])
-        )
-      );
+      const fetchResults = await Promise.allSettled(queryList.map(searchSongs));
 
       let rawPool = fetchResults.flatMap(r => r.status === 'fulfilled' ? r.value : []);
-      rawPool = applyBaseFilter(applyTamilFilter(rawPool));
+      rawPool = filterSongs(rawPool);
 
       const seenIds = new Set([song.id]);
       if (currentSong) seenIds.add(currentSong.id);
@@ -1087,12 +948,8 @@ export default function App() {
         if (isLikelySameSong(s.title, song.title)) continue;
         if (currentSong && isLikelySameSong(s.title, currentSong.title)) continue;
 
-        // Skip songs already played this session (token similarity check)
-        const candidateTokens = titleTokenSet(s.title);
-        const alreadyPlayed = playedTitleTokenSetsRef.current.some(
-          played => tokenSimilarity(played, candidateTokens) >= 0.7
-        );
-        if (alreadyPlayed) continue;
+        // Skip songs already played this session
+        if (playedTitlesRef.current.some(played => isLikelySameSong(played, s.title))) continue;
 
         seenIds.add(s.id);
         if (titleKey) seenTitleKeys.add(titleKey);
@@ -1150,7 +1007,7 @@ export default function App() {
     setIsPlaying(true);
     setIsPlayerExpanded(true);
     sessionPlayedIds.current.add(song.id);
-    addPlayedTitleTokens(song.title);
+    playedTitlesRef.current = [song.title, ...playedTitlesRef.current].slice(0, 80);
 
     // Push current song to history stack BEFORE switching (so ⏮ can go back)
     if (!skipHistory && currentSong && currentSong.id !== song.id && (!playHistoryStack.current.length || playHistoryStack.current[playHistoryStack.current.length - 1]?.id !== currentSong.id)) {
@@ -1176,7 +1033,7 @@ export default function App() {
       fetchQueue(song);
     } else {
       setQueue(prev => prev.filter(s => s.id !== song.id && !isLikelySameSong(s.title, song.title)));
-      if (queue.length <= 15) {
+      if (queue.length <= 5) {
         fetchQueue(song);
       }
     }
@@ -1347,6 +1204,11 @@ export default function App() {
   playNextRef.current = playNext;
   playPrevRef.current = playPrev;
 
+  const openInYouTubeMusic = (song) => {
+    if (song.id === currentSong?.id) setIsPlaying(false); // don't play the same song twice
+    window.open(`https://music.youtube.com/watch?v=${song.id}`, '_blank', 'noopener');
+  };
+
   // Media keys / notification controls
   useEffect(() => {
     if (!('mediaSession' in navigator)) return;
@@ -1393,6 +1255,29 @@ export default function App() {
 
   useEffect(() => {
     if ('mediaSession' in navigator) navigator.mediaSession.playbackState = isPlaying ? 'playing' : 'paused';
+  }, [isPlaying]);
+
+  // Keep the screen on while playing: phones stop YouTube playback when they lock
+  useEffect(() => {
+    if (!isPlaying || !('wakeLock' in navigator)) return;
+    let lock = null;
+    let cancelled = false;
+    const acquire = async () => {
+      if (document.hidden) return;
+      try {
+        const newLock = await navigator.wakeLock.request('screen');
+        if (cancelled) newLock.release();
+        else lock = newLock;
+      } catch { /* refused, e.g. battery saver: music still plays */ }
+    };
+    acquire();
+    // The browser drops the lock whenever the page is hidden
+    document.addEventListener('visibilitychange', acquire);
+    return () => {
+      cancelled = true;
+      document.removeEventListener('visibilitychange', acquire);
+      lock?.release();
+    };
   }, [isPlaying]);
 
 
@@ -2430,6 +2315,11 @@ export default function App() {
                     <List size={20} />
                     <span className="text-[8px] font-bold uppercase tracking-tighter">Queue</span>
                   </button>
+
+                  <button onClick={() => openInYouTubeMusic(currentSong)} aria-label="Open in YouTube Music" className="text-[#a0a0a0] hover:text-white transition-all active:scale-75 flex flex-col items-center gap-1">
+                    <Headphones size={20} />
+                    <span className="text-[8px] font-bold uppercase tracking-tighter">YT Music</span>
+                  </button>
                 </div>
 
                 {/* Mobile Up Next Mini preview */}
@@ -2495,10 +2385,15 @@ export default function App() {
               </div>
               <div className="space-y-3 pb-6 border-b border-[#262837] mb-6">
                 {[15, 30, 45, 60].map(mins => (
-                  <button key={mins} onClick={() => { setSleepTimer(mins); setShowSleepModal(false); }} className="w-full flex items-center justify-between p-4 bg-[#262837]/50 hover:bg-[#262837] rounded-2xl text-white font-medium transition-colors border border-transparent hover:border-[#8cd92b]/50">
+                  <button key={mins} onClick={() => { setSleepEndsAt(Date.now() + mins * 60000); setShowSleepModal(false); showToast(`Music stops in ${mins} minutes`, 'success'); }} className="w-full flex items-center justify-between p-4 bg-[#262837]/50 hover:bg-[#262837] rounded-2xl text-white font-medium transition-colors border border-transparent hover:border-[#8cd92b]/50">
                     <span>{mins} Minutes</span>
                   </button>
                 ))}
+                {sleepEndsAt && (
+                  <button onClick={() => { setSleepEndsAt(null); setSleepMinutesLeft(0); setShowSleepModal(false); showToast('Sleep timer off', 'info'); }} className="w-full p-4 rounded-2xl text-red-400 font-medium border border-red-400/40 hover:bg-red-400/10 transition-colors">
+                    Turn off ({sleepMinutesLeft}m left)
+                  </button>
+                )}
               </div>
             </div>
           </div>
@@ -2543,7 +2438,8 @@ export default function App() {
           </div>
         )}
 
-        {/* PREMIUM FLOATING NAVIGATION ISLAND */}
+        {/* PREMIUM FLOATING NAVIGATION ISLAND — hidden under the full player, where it covered the buttons */}
+        {!(currentSong && isPlayerExpanded) && (
         <div className="absolute bottom-6 left-1/2 -translate-x-1/2 w-[min(380px,94%)] h-16 glass-dark rounded-[26px] border border-white/10 flex items-center justify-around px-2 z-[60] shadow-[0_20px_50px_rgba(0,0,0,0.6)] animate-slide-up-premium">
           <button onClick={() => setActiveTab('Home')} className={`flex flex-col items-center justify-center gap-1.5 transition-all w-14 h-12 rounded-2xl active:scale-90 ${activeTab === 'Home' ? 'text-[#8cd92b]' : 'text-white/30'}`}>
             <Home size={22} variant={activeTab === 'Home' ? 'fill' : 'linear'} />
@@ -2570,6 +2466,7 @@ export default function App() {
             {activeTab === 'Profile' && <div className="w-1.5 h-1.5 rounded-full bg-[#22c7b5] shadow-[0_0_10px_#22c7b5]" />}
           </button>
         </div>
+        )}
 
       </div >
 
@@ -3357,6 +3254,7 @@ export default function App() {
                 {[
                   { label: favoriteIds.has(showSongOptions.id) ? 'Remove from Favorites' : 'Add to Favorites', icon: <Heart size={20} fill={favoriteIds.has(showSongOptions.id) ? '#8cd92b' : 'none'} className={favoriteIds.has(showSongOptions.id) ? 'text-[#8cd92b]' : 'text-white'} />, action: () => { toggleFavorite(null, showSongOptions); setShowSongOptions(null); } },
                   { label: 'Share this Song', icon: <Share2 size={20} />, action: () => { setShareCardSong(showSongOptions); setShowSongOptions(null); } },
+                  { label: 'Open in YouTube Music', icon: <Headphones size={20} />, action: () => { openInYouTubeMusic(showSongOptions); setShowSongOptions(null); } },
                   { label: 'View Lyrics', icon: <FileText size={20} />, action: () => { openLyrics(showSongOptions); setShowSongOptions(null); } },
                   { label: 'Add to Playlist', icon: <List size={20} />, action: () => { setShowPlaylistModal({ isOpen: true, songInfo: showSongOptions }); setShowSongOptions(null); } },
                   { label: 'Remove from History', icon: <Trash2 size={20} className="text-red-400" />, action: () => { setListenHistory(prev => prev.filter(s => s.id !== showSongOptions.id)); setShowSongOptions(null); } },

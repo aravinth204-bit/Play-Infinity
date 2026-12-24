@@ -30,6 +30,8 @@ export default async function handler(req, res) {
 
         res.setHeader("Access-Control-Allow-Origin", "*");
         res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+        // Vercel answers repeat searches itself for an hour, so YouTube sees far fewer requests
+        if (videos.length > 0) res.setHeader("Cache-Control", "s-maxage=3600, stale-while-revalidate=86400");
         return res.status(200).json(videos);
     } catch (err) {
         res.setHeader("Access-Control-Allow-Origin", "*");
