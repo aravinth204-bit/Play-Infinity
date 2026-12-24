@@ -1,10 +1,11 @@
 import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react';
 // Build ID: 2026-03-05-MEGAUPDATE
 import ReactPlayer from 'react-player';
-import { Home, Music, Search, User, Play, Pause, SkipBack, SkipForward, Heart, MoreHorizontal, MoreVertical, ArrowLeft, Shuffle, Repeat, Upload, List, Headphones, Book, Download, Clock, Settings, LogOut, Bell, ChevronRight, ChevronUp, ChevronDown, Plus, X, FolderPlus, Mic2, Share2, Wifi, WifiOff, History, Gauge, CheckCircle2, Camera, Instagram, Flame, Award, BarChart2, Trash2, FileText } from 'lucide-react';
+import { Home, Music, Search, User, Play, Pause, SkipBack, SkipForward, Heart, MoreHorizontal, MoreVertical, ArrowLeft, Shuffle, Repeat, Upload, List, Headphones, Book, Download, Clock, Settings, LogOut, Bell, ChevronRight, ChevronUp, ChevronDown, Plus, X, FolderPlus, Mic2, Share2, Wifi, WifiOff, History, Gauge, CheckCircle2, Camera, Instagram, Flame, Award, BarChart2, Trash2, FileText, Pencil } from 'lucide-react';
 import { formatTime } from './utils';
 import { filterSongs, hasWord, isLikelySameSong, normalizeTitleKey } from './songFilters';
 import { fetchLyrics } from './lyrics';
+import LyricsText from './LyricsText';
 import { toPng } from 'html-to-image';
 
 const AnimatedHeart = ({ isFavorite, onClick, className = '', size = 16 }) => {
@@ -118,6 +119,17 @@ const searchSongs = async (query) => {
   return Array.isArray(data) ? data : (data.videos || []);
 };
 
+// Song id from a shared link (/?song=...), or null
+const SHARED_SONG_ID = new URLSearchParams(window.location.search).get('song')?.match(/^[\w-]{11}$/)?.[0] ?? null;
+
+const fetchSongById = async (id) => {
+  const videoUrl = `https://www.youtube.com/watch?v=${id}`;
+  const res = await fetch(`https://www.youtube.com/oembed?format=json&url=${encodeURIComponent(videoUrl)}`);
+  if (!res.ok) throw new Error(`Song not found: ${res.status}`);
+  const data = await res.json();
+  return { id, title: data.title, artist: data.author_name, thumbnail: `https://i.ytimg.com/vi/${id}/hqdefault.jpg`, url: videoUrl };
+};
+
 const GENRE_CHIPS = [
   { label: 'Trending', query: 'latest trending hit songs tamil audio' },
   { label: 'Melodies', query: 'evergreen melody hit songs tamil audio' },
@@ -186,7 +198,9 @@ export default function App() {
 
   const [showPlaylistModal, setShowPlaylistModal] = useState({ isOpen: false, songInfo: null });
   const [newPlaylistName, setNewPlaylistName] = useState('');
-  const [currentViewPlaylist, setCurrentViewPlaylist] = useState(null);
+  const [openPlaylistId, setOpenPlaylistId] = useState(null);
+  const currentViewPlaylist = playlists.find(p => p.id === openPlaylistId);
+  const [renameDraft, setRenameDraft] = useState(null); // null = not renaming
   const [activeTab, setActiveTab] = useState('Home');
   const [isPlayerExpanded, setIsPlayerExpanded] = useState(false);
   const [showSongOptions, setShowSongOptions] = useState(null);
@@ -196,11 +210,11 @@ export default function App() {
   const [sleepEndsAt, setSleepEndsAt] = useState(null); // timestamp in ms, null = off
   const [sleepMinutesLeft, setSleepMinutesLeft] = useState(0);
   const [showSleepModal, setShowSleepModal] = useState(false);
-  const [lyricsView, setLyricsView] = useState(null); // { song, text } — text: undefined = loading, null = not found
+  const [lyricsView, setLyricsView] = useState(null); // { song, follow, lyrics } — lyrics: undefined = loading, null = not found
 
   // Desktop right panel tab: 'info' | 'lyrics'
   const [desktopRightTab, setDesktopRightTab] = useState('info');
-  const [desktopLyrics, setDesktopLyrics] = useState(null); // null = not found
+  const [desktopLyrics, setDesktopLyrics] = useState(null); // { plain, synced } or null = not found
   const lyricsSongIdRef = useRef(null); // song that desktopLyrics belongs to
   const [lyricsLoading, setLyricsLoading] = useState(false);
 
@@ -297,6 +311,22 @@ export default function App() {
 
   // FEATURE: Queue Persistence
   useEffect(() => {
+    if (SHARED_SONG_ID) {
+      window.history.replaceState(null, '', window.location.pathname);
+      localStorage.removeItem('savedProgress'); // belongs to the previous song
+      // Browsers block autoplay here, so the song is only opened: the user presses play
+      fetchSongById(SHARED_SONG_ID)
+        .then(song => {
+          setCurrentSong(song);
+          setIsPlayerExpanded(true);
+          fetchQueue(song);
+        })
+        .catch(err => {
+          console.error(err);
+          showToast('Could not open the shared song', 'error');
+        });
+      return;
+    }
     try {
       const savedQueue = JSON.parse(localStorage.getItem('savedQueue') || '[]');
       const savedSong = JSON.parse(localStorage.getItem('savedCurrentSong') || 'null');
@@ -662,11 +692,6 @@ export default function App() {
     localStorage.setItem('listenHistory', JSON.stringify(listenHistory.slice(0, 50)));
   }, [listenHistory]);
 
-  // FEATURE: Queue persistence
-  useEffect(() => {
-    localStorage.setItem('savedQueue', JSON.stringify(queue.slice(0, 30)));
-  }, [queue]);
-
   useEffect(() => {
     if (currentSong) localStorage.setItem('savedCurrentSong', JSON.stringify(currentSong));
   }, [currentSong]);
@@ -686,8 +711,8 @@ export default function App() {
   // Update auto playlists
   useEffect(() => {
     setPlaylists(prev => prev.map(p => {
-      if (p.name === 'Your Top Hits') return { ...p, songs: searchHistory.slice(0, 15) };
-      if (p.name === 'Trending Vibes') return { ...p, songs: trendingSongs.slice(0, 15) };
+      if (p.isAuto && p.name === 'Your Top Hits') return { ...p, songs: searchHistory.slice(0, 15) };
+      if (p.isAuto && p.name === 'Trending Vibes') return { ...p, songs: trendingSongs.slice(0, 15) };
       return p;
     }));
   }, [searchHistory, trendingSongs]);
@@ -702,6 +727,24 @@ export default function App() {
       showToast('Added to Liked Songs ❤️', 'success');
       setFavorites(prev => [song, ...prev].slice(0, 100));
     }
+  };
+
+  const renamePlaylist = () => {
+    const name = renameDraft.trim();
+    if (!name) return;
+    setPlaylists(prev => prev.map(p => (p.id === openPlaylistId ? { ...p, name } : p)));
+    setRenameDraft(null);
+  };
+
+  const deletePlaylist = () => {
+    if (!window.confirm(`Delete playlist "${currentViewPlaylist.name}"?`)) return;
+    setPlaylists(prev => prev.filter(p => p.id !== openPlaylistId));
+    setActiveTab('Playlists');
+    showToast('Playlist deleted', 'info');
+  };
+
+  const removeFromPlaylist = (songId) => {
+    setPlaylists(prev => prev.map(p => (p.id === openPlaylistId ? { ...p, songs: p.songs.filter(s => s.id !== songId) } : p)));
   };
 
   const createPlaylist = () => {
@@ -977,6 +1020,8 @@ export default function App() {
         // Skip songs already played this session
         if (playedTitlesRef.current.some(played => isLikelySameSong(played, s.title))) continue;
 
+        if (deduped.some(d => isLikelySameSong(d.title, s.title))) continue;
+
         seenIds.add(s.id);
         if (titleKey) seenTitleKeys.add(titleKey);
         deduped.push(s);
@@ -1000,9 +1045,10 @@ export default function App() {
           if (tk && prevTitleKeys.has(tk)) return false;
           if (isLikelySameSong(s.title, song.title)) return false;
           if (currentSong && isLikelySameSong(s.title, currentSong.title)) return false;
+          if (prevQueue.some(p => isLikelySameSong(p.title, s.title))) return false;
           return true;
         });
-        return [...prevQueue, ...newEntries].slice(0, 60);
+        return [...prevQueue, ...newEntries];
       });
 
     } catch (err) {
@@ -1013,13 +1059,17 @@ export default function App() {
   };
 
 
+  // Position now; before a restored song starts, the position it will start from
+  const getPlayerTime = () => resumeAtRef.current || playerRef.current?.getCurrentTime() || 0;
+
   const seekTo = (seconds) => {
     setProgress(seconds);
     if (resumeAtRef.current > 0) resumeAtRef.current = seconds; // not started yet: applied in onStart
     else playerRef.current?.seekTo(seconds, 'seconds');
   };
 
-  const playSong = useCallback(async (song, fromQueue = false, skipHistory = false) => {
+  // upcoming: play these songs next (playlist, liked songs) instead of similar ones
+  const playSong = useCallback(async (song, fromQueue = false, skipHistory = false, upcoming = null) => {
     // Extract color for dynamic background
     getColorFromImage(song.thumbnail).then(color => setDominantColor(color));
 
@@ -1053,17 +1103,33 @@ export default function App() {
       return [song, ...filtered].slice(0, 20);
     });
 
-    if (!fromQueue) {
+    if (upcoming) {
+      setQueue(upcoming);
+      if (upcoming.length <= 5) fetchQueue(song);
+    } else if (!fromQueue) {
       setQueue([]);
       localStorage.removeItem('savedQueue'); // Clear stale queue — fresh start each song
       fetchQueue(song);
     } else {
-      setQueue(prev => prev.filter(s => s.id !== song.id && !isLikelySameSong(s.title, song.title)));
+      setQueue(prev => prev.filter(s => s.id !== song.id));
       if (queue.length <= 5) {
         fetchQueue(song);
       }
     }
   }, [currentSong, queue, isFetchingQueue, fallbackSongs]);
+
+  const playFromList = (list, index) => playSong(list[index], false, false, list.slice(index + 1));
+
+  const listPlayButtons = (list) => list.length > 0 && (
+    <div className="flex gap-3">
+      <button onClick={() => playFromList(list, 0)} className="flex items-center gap-2 px-5 py-2.5 rounded-full bg-[#8cd92b] text-black text-sm font-bold active:scale-95 transition-all">
+        <Play size={16} fill="currentColor" /> Play All
+      </button>
+      <button onClick={() => playFromList([...list].sort(() => 0.5 - Math.random()), 0)} className="flex items-center gap-2 px-5 py-2.5 rounded-full bg-white/10 text-white text-sm font-bold active:scale-95 transition-all">
+        <Shuffle size={16} /> Shuffle
+      </button>
+    </div>
+  );
 
   const togglePlay = () => {
     if (currentSong) setIsPlaying(p => !p);
@@ -1075,7 +1141,7 @@ export default function App() {
     const shareData = {
       title: song.title,
       text: `🎵 Listening to "${song.title}" by ${song.artist} on ISAI`,
-      url: `https://www.youtube.com/watch?v=${song.id}`
+      url: `${window.location.origin}/?song=${song.id}`
     };
     try {
       if (navigator.share) {
@@ -1091,18 +1157,24 @@ export default function App() {
     lyricsSongIdRef.current = song.id;
     setDesktopLyrics(null);
     setLyricsLoading(true);
-    const text = await fetchLyrics(song);
+    const lyrics = await fetchLyrics(song);
     if (lyricsSongIdRef.current !== song.id) return; // the song changed meanwhile
-    setDesktopLyrics(text);
+    setDesktopLyrics(lyrics);
     setLyricsLoading(false);
   };
 
   const openLyrics = async (song) => {
-    setLyricsView({ song, text: undefined });
-    const text = await fetchLyrics(song);
+    // follow: opened for the playing song, so move on with the player
+    const follow = song.id === currentSong?.id;
+    setLyricsView({ song, follow, lyrics: undefined });
+    const lyrics = await fetchLyrics(song);
     // Ignore the answer if the user closed the view or opened another song meanwhile
-    setLyricsView(v => (v?.song.id === song.id ? { song, text } : v));
+    setLyricsView(v => (v?.song.id === song.id ? { ...v, lyrics } : v));
   };
+
+  useEffect(() => {
+    if (lyricsView?.follow && currentSong && lyricsView.song.id !== currentSong.id) openLyrics(currentSong);
+  }, [currentSong, lyricsView]);
 
   // Fetch lyrics when the lyrics tab is open and the song changes
   useEffect(() => {
@@ -1416,7 +1488,8 @@ export default function App() {
                   <div
                     key={pl.id}
                     onClick={() => {
-                      setCurrentViewPlaylist(pl);
+                      setOpenPlaylistId(pl.id);
+                      setRenameDraft(null);
                       setActiveTab('PlaylistDetails');
                     }}
                     className="flex items-center gap-4 bg-[#1a1c2a] p-4 rounded-2xl cursor-pointer border border-[#262837]"
@@ -1437,20 +1510,47 @@ export default function App() {
           {/* PLAYLIST DETAILS VIEW */}
           {activeTab === 'PlaylistDetails' && currentViewPlaylist && (
             <div className="p-6 pt-10 h-full">
-              <div className="flex items-center gap-4 mb-8">
-                <button onClick={() => setActiveTab('Playlists')} className="w-10 h-10 flex items-center justify-center bg-[#1a1c2a] rounded-full text-white">
+              <div className="flex items-center gap-4 mb-6">
+                <button onClick={() => setActiveTab('Playlists')} aria-label="Back" className="shrink-0 w-10 h-10 flex items-center justify-center bg-[#1a1c2a] rounded-full text-white">
                   <ArrowLeft size={18} />
                 </button>
-                <h2 className="text-xl font-bold text-white">{currentViewPlaylist.name}</h2>
+                {renameDraft === null ? (
+                  <h2 className="flex-1 text-xl font-bold text-white truncate">{currentViewPlaylist.name}</h2>
+                ) : (
+                  <form onSubmit={(e) => { e.preventDefault(); renamePlaylist(); }} className="flex-1 min-w-0 flex gap-2">
+                    <input
+                      type="text"
+                      autoFocus
+                      value={renameDraft}
+                      onChange={(e) => setRenameDraft(e.target.value)}
+                      aria-label="Playlist name"
+                      className="flex-1 min-w-0 bg-[#121422] px-4 py-2 rounded-xl outline-none text-white text-sm border border-[#262837] focus:border-[#8cd92b]"
+                    />
+                    <button type="submit" disabled={!renameDraft.trim()} className="px-4 rounded-xl bg-[#8cd92b] text-black text-sm font-bold disabled:opacity-40">Save</button>
+                  </form>
+                )}
+                {!currentViewPlaylist.isAuto && renameDraft === null && (
+                  <>
+                    <button onClick={() => setRenameDraft(currentViewPlaylist.name)} aria-label="Rename playlist" className="p-2 text-white/60 hover:text-white"><Pencil size={18} /></button>
+                    <button onClick={deletePlaylist} aria-label="Delete playlist" className="p-2 text-white/60 hover:text-red-400"><Trash2 size={18} /></button>
+                  </>
+                )}
               </div>
+              <div className="mb-6">{listPlayButtons(currentViewPlaylist.songs)}</div>
               <div className="space-y-3 pb-10">
+                {currentViewPlaylist.songs.length === 0 && (
+                  <p className="text-white/50 text-sm text-center py-10">No songs yet. Use "Add to Playlist" in a song's ⋮ menu.</p>
+                )}
                 {currentViewPlaylist.songs.map((song, idx) => (
-                  <div key={idx} onClick={() => playSong(song)} className="flex items-center gap-3 bg-[#1a1c2a] p-3 rounded-2xl cursor-pointer border border-[#262837]">
+                  <div key={song.id} onClick={() => playFromList(currentViewPlaylist.songs, idx)} className="flex items-center gap-3 bg-[#1a1c2a] p-3 rounded-2xl cursor-pointer border border-[#262837]">
                     <img src={song.thumbnail} alt="" className="w-12 h-12 rounded-xl object-cover" />
                     <div className="flex-1 overflow-hidden">
                       <h4 className="font-semibold text-white text-sm truncate">{song.title}</h4>
                       <p className="text-xs text-gray-400 truncate">{song.artist}</p>
                     </div>
+                    {!currentViewPlaylist.isAuto && (
+                      <button onClick={(e) => { e.stopPropagation(); removeFromPlaylist(song.id); }} aria-label={`Remove ${song.title} from playlist`} className="p-2 shrink-0 text-white/40 hover:text-red-400"><X size={16} /></button>
+                    )}
                   </div>
                 ))}
               </div>
@@ -1532,7 +1632,11 @@ export default function App() {
             onPlay={() => setIsPlaying(true)}
             onPause={() => setIsPlaying(false)}
             onProgress={handleProgress}
-            onDuration={setDuration}
+            onDuration={(seconds) => {
+              setDuration(seconds);
+              // Songs opened from a shared link have no length yet; lyrics matching needs it
+              setCurrentSong(s => (s.durationSeconds ? s : { ...s, durationSeconds: Math.round(seconds) }));
+            }}
             onEnded={() => playNext(true)}
             onError={handlePlayerError}
             volume={1}
@@ -1879,7 +1983,7 @@ export default function App() {
                       </div>
                       <div className="flex overflow-x-auto gap-3 no-scrollbar pb-2">
                         {playlists.map((pl, i) => (
-                          <div key={pl.id} onClick={() => { setCurrentViewPlaylist(pl); setActiveTab('PlaylistDetails'); }} className="flex flex-col w-[110px] shrink-0 cursor-pointer active:scale-95 transition-all">
+                          <div key={pl.id} onClick={() => { setOpenPlaylistId(pl.id); setRenameDraft(null); setActiveTab('PlaylistDetails'); }} className="flex flex-col w-[110px] shrink-0 cursor-pointer active:scale-95 transition-all">
                             <div className="w-[110px] h-[110px] mb-2 rounded-2xl overflow-hidden shadow-lg bg-[#2a2a2a] flex items-center justify-center relative">
                               {pl.songs.length > 0 ? (
                                 <div className="grid grid-cols-2 w-full h-full">
@@ -1939,11 +2043,12 @@ export default function App() {
                   <ArrowLeft size={20} className="text-white" />
                 </div>
                 <h1 className="text-3xl font-bold text-white tracking-widest leading-tight">Liked Songs</h1>
-                <p className="text-sm text-[#d1c4e9] mt-2 font-medium">{favorites.length} songs</p>
+                <p className="text-sm text-[#d1c4e9] mt-2 mb-4 font-medium">{favorites.length} songs</p>
+                {listPlayButtons(favorites)}
               </div>
               <div className="px-4 pb-24 space-y-1">
                 {favorites.length > 0 ? favorites.map((song, idx) => (
-                  <DesktopSongRow key={song.id} song={song} onSelect={() => playSong(song)} isFavorite={true} onToggleFavorite={(e) => toggleFavorite(e, song)} />
+                  <DesktopSongRow key={song.id} song={song} onSelect={() => playFromList(favorites, idx)} isFavorite={true} onToggleFavorite={(e) => toggleFavorite(e, song)} />
                 )) : (
                   <div className="flex flex-col items-center justify-center pt-16 pb-8 text-center px-6">
                     <div className="relative mb-6">
@@ -2736,6 +2841,7 @@ export default function App() {
                     <Heart size={15} fill={dominantColor} style={{ color: dominantColor }} /> Liked Songs
                     {favorites.length > 0 && <span className="text-[11px] font-normal text-[#6b6f80]">({favorites.length})</span>}
                   </h2>
+                  {listPlayButtons(favorites)}
                 </div>
 
                 {favorites.length > 0 ? (
@@ -2743,7 +2849,7 @@ export default function App() {
                     {favorites.map((song, idx) => (
                       <div
                         key={song.id || idx}
-                        onClick={() => playSong(song)}
+                        onClick={() => playFromList(favorites, idx)}
                         className={`flex items-center gap-3 px-3 py-2.5 rounded-xl cursor-pointer transition-all group border border-transparent hover:border-[#262837] ${
                           currentSong?.id === song.id ? 'bg-[#1a1c2a] border-[#262837]' : 'hover:bg-[#1a1c2a]'
                         }`}
@@ -3146,9 +3252,7 @@ export default function App() {
                               {cleanTitle(currentSong.title)}
                             </span>
                           </div>
-                          <pre className="text-white/80 text-[12px] leading-relaxed font-sans whitespace-pre-wrap break-words">
-                            {desktopLyrics}
-                          </pre>
+                          <LyricsText lyrics={desktopLyrics} getTime={getPlayerTime} onSeek={seekTo} className="text-[13px]" />
                         </div>
                       ) : (
                         /* Not available */
@@ -3228,9 +3332,16 @@ export default function App() {
                 <p className="text-2xl font-bold text-white">{lyricsView.song.title}</p>
                 <p className="text-white/60 font-semibold mt-2">By {lyricsView.song.artist}</p>
               </div>
-              <pre className="text-white/80 text-lg leading-relaxed font-sans whitespace-pre-wrap break-words">
-                {lyricsView.text === undefined ? 'Fetching lyrics...' : lyricsView.text || 'Lyrics not available for this song.'}
-              </pre>
+              {lyricsView.lyrics ? (
+                <LyricsText
+                  lyrics={lyricsView.lyrics}
+                  getTime={lyricsView.song.id === currentSong?.id ? getPlayerTime : null}
+                  onSeek={seekTo}
+                  className="text-xl"
+                />
+              ) : (
+                <p className="text-white/80 text-lg">{lyricsView.lyrics === undefined ? 'Fetching lyrics...' : 'Lyrics not available for this song.'}</p>
+              )}
 
               <div className="mt-auto pt-10 border-t border-white/5 space-y-2 opacity-40">
                 <p className="text-sm">Enjoy the rhythm,</p>
@@ -3363,6 +3474,9 @@ export default function App() {
               <Camera size={24} /> Save to Gallery
             </button>
             <p className="text-white/50 text-[11px] font-bold mt-4">Downloads image so you can upload to WhatsApp/Insta</p>
+            <button onClick={() => shareSong(shareCardSong)} className="mt-4 flex items-center gap-2 px-6 py-3 rounded-full bg-white/10 text-white text-sm font-bold active:scale-95 transition-all">
+              <Share2 size={16} /> Share song link
+            </button>
           </div>
         )}
 

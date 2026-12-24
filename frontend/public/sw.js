@@ -36,7 +36,9 @@ self.addEventListener('fetch', (e) => {
       .then(res => {
         if (res.status === 200) {
           const clone = res.clone();
-          e.waitUntil(caches.open(CACHE_NAME).then(cache => cache.put(e.request, clone)));
+          // Every page address (e.g. /?song=...) is the same app: keep one copy
+          const key = e.request.mode === 'navigate' ? '/' : e.request;
+          e.waitUntil(caches.open(CACHE_NAME).then(cache => cache.put(key, clone)));
         }
         return res;
       })
