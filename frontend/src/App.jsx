@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react';
 // Build ID: 2026-03-05-MEGAUPDATE
 import ReactPlayer from 'react-player';
-import { Home, Music, Search, User, Play, Pause, SkipBack, SkipForward, Heart, MoreHorizontal, MoreVertical, ArrowLeft, Shuffle, Repeat, Upload, List, Headphones, Book, Download, Clock, Settings, LogOut, Bell, ChevronRight, ChevronUp, ChevronDown, Plus, X, FolderPlus, Mic2, Share2, Wifi, WifiOff, History, Gauge, CheckCircle2, Camera, Instagram, Flame, Award, BarChart2, Trash2, FileText, Pencil } from 'lucide-react';
+import { Home, Music, Search, User, Play, Pause, SkipBack, SkipForward, Heart, MoreHorizontal, MoreVertical, ArrowLeft, Shuffle, Repeat, Upload, List, Headphones, Book, Download, Clock, Settings, LogOut, Bell, ChevronRight, ChevronUp, ChevronDown, Plus, X, FolderPlus, Mic2, Share2, Wifi, WifiOff, History, Gauge, CheckCircle2, Camera, Instagram, Flame, Award, BarChart2, Trash2, FileText, Pencil, Volume2, VolumeX } from 'lucide-react';
 import { formatTime } from './utils';
 import { filterSongs, hasWord, isLikelySameSong, normalizeTitleKey } from './songFilters';
 import { fetchLyrics } from './lyrics';
@@ -37,7 +37,7 @@ const AnimatedHeart = ({ isFavorite, onClick, className = '', size = 16 }) => {
       <Heart
         size={size}
         fill={isFavorite ? 'var(--color-brand)' : 'transparent'}
-        className={`${isFavorite ? 'text-brand drop-shadow-[0_0_8px_rgba(140,217,43,0.5)]' : 'text-gray-500 hover:text-white'} ${isPopping ? 'animate-pop' : ''} transition-all`}
+        className={`${isFavorite ? 'text-brand drop-shadow-[0_0_8px_rgba(140,217,43,0.5)]' : 'text-white/65 hover:text-white'} ${isPopping ? 'animate-pop' : ''} transition-all`}
       />
       {particles.map(p => (
         <Heart
@@ -52,8 +52,21 @@ const AnimatedHeart = ({ isFavorite, onClick, className = '', size = 16 }) => {
   );
 };
 
-// Accent used until a song's own color is known. Same values as --color-brand in index.css.
-const BRAND_COLOR = window.matchMedia('(max-width: 767px)').matches ? '#ffb347' : '#8cd92b';
+// Accent used until a song's own color is known. Same value as --color-brand in index.css.
+const BRAND_COLOR = '#ffb347';
+
+// Blurred cover of the song behind the glass panels
+const Backdrop = ({ thumbnail }) => (
+  <div aria-hidden="true" className="absolute inset-0 overflow-hidden bg-surface pointer-events-none">
+    {thumbnail && <img key={thumbnail} src={thumbnail} alt="" className="backdrop-img" />}
+    <div className="absolute inset-0 backdrop-shade" />
+  </div>
+);
+
+// value and max: position of the slider. The filled part is drawn by .glass-range in index.css.
+const GlassRange = ({ value, max, ...props }) => (
+  <input type="range" min={0} max={max} step="any" value={value} className="glass-range" style={{ '--fill': `${(value / max) * 100}%` }} {...props} />
+);
 
 // The key replays the pop animation each time the icon changes
 const PlayPauseIcon = ({ playing, size }) => playing
@@ -127,16 +140,16 @@ const DesktopSongRow = React.memo(function DesktopSongRow({
       className="flex items-center gap-4 max-md:gap-3 hover:bg-card p-3 max-md:p-2 rounded-2xl cursor-pointer transition-all border border-transparent hover:border-line group hover:scale-[1.01] active:scale-[0.99]"
     >
       {index != null && (
-        <span className="text-gray-500 font-bold text-sm w-6 text-center opacity-70 group-hover:text-brand transition-colors">{String(index + 1).padStart(2, '0')}</span>
+        <span className="text-white/65 font-bold text-sm w-6 text-center opacity-70 group-hover:text-brand transition-colors">{String(index + 1).padStart(2, '0')}</span>
       )}
       <img src={song.thumbnail} alt={song.title} className="w-12 h-12 rounded-xl object-cover shadow-sm" />
       <div className="flex-1 overflow-hidden md:pr-4">
         <h4 className="font-semibold text-white text-sm truncate">{song.title}</h4>
-        <p className="text-xs text-gray-400 truncate mt-1">{song.artist}</p>
+        <p className="text-xs text-white/65 truncate mt-1">{song.artist}</p>
       </div>
-      <div className="text-xs text-gray-500 max-md:text-white/60 md:w-12 text-right md:mr-4">{formatTime(song.durationSeconds)}</div>
+      <div className="text-xs text-white/65 max-md:text-white/60 md:w-12 text-right md:mr-4">{formatTime(song.durationSeconds)}</div>
       <AnimatedHeart className="max-md:w-11 max-md:h-11" size={16} isFavorite={isFavorite} onClick={onToggleFavorite} />
-      <div className="max-md:hidden text-gray-500 hover:text-white transition-colors ml-4 mr-2"><MoreHorizontal size={16} /></div>
+      <div className="max-md:hidden text-white/65 hover:text-white transition-colors ml-4 mr-2"><MoreHorizontal size={16} /></div>
     </div>
   );
 });
@@ -211,6 +224,7 @@ export default function App() {
   const searchIdRef = useRef(0);
   const searchedQueryRef = useRef(''); // search that produced `songs`
   const [queueMood, setQueueMood] = useState(null);
+  const [volume, setVolume] = useState(1);
   const queueIdRef = useRef(0); // changes when the user starts a new queue
   const openDirectorIdRef = useRef(null);
   // Stack of songs played — for the ⏮ Previous button to navigate back
@@ -1353,13 +1367,15 @@ export default function App() {
               onChange={(e) => setNewPlaylistName(e.target.value)}
               placeholder="New playlist name"
               aria-label="New playlist name"
-              className="flex-1 min-w-0 bg-panel px-4 py-3 rounded-xl outline-none text-white text-sm border border-line focus:border-brand"
+              className="flex-1 min-w-0 bg-black/25 px-4 py-3 rounded-xl outline-none text-white text-sm border border-line focus:border-brand"
             />
             <button type="submit" disabled={!newPlaylistName.trim()} className="px-4 rounded-xl bg-brand text-black text-sm font-bold disabled:opacity-40">Create</button>
           </form>
   );
 
   // Views used by both the mobile and the desktop layout
+  const heroSong = currentSong ?? trendingSongs[0]; // big card on the desktop home page
+
   // Keeps the end of a list clear of the bottom menu and mini player
   const mobileBottomSpace = `calc(${currentSong ? 12 : 8}rem + env(safe-area-inset-bottom))`;
 
@@ -1367,9 +1383,9 @@ export default function App() {
     <>
           {/* DIRECTOR SONGS VIEW */}
           {activeTab === 'DirectorSongs' && selectedDirector && (
-            <div className="overflow-x-hidden min-h-screen bg-surface animate-fade-in animate-slide-up-premium">
+            <div className="overflow-x-hidden min-h-screen animate-fade-in animate-slide-up-premium">
               {/* Hero Header */}
-              <div className={`relative px-5 pt-12 pb-8 overflow-hidden`} style={{ background: `linear-gradient(160deg, ${dominantColor}55 0%, var(--color-surface) 100%)` }}>
+              <div className={`relative px-5 pt-12 pb-8 overflow-hidden`} style={{ background: `linear-gradient(160deg, ${dominantColor}55 0%, transparent 100%)` }}>
                 <div className={`absolute inset-0 bg-gradient-to-br ${selectedDirector.color} opacity-20`} />
                 <button onClick={() => setActiveTab('Home')} className="relative z-10 mb-5 w-11 h-11 bg-black/20 rounded-full flex items-center justify-center hover:bg-black/40 active:scale-95 transition-all">
                   <ArrowLeft size={18} className="text-white" />
@@ -1453,7 +1469,7 @@ export default function App() {
                     </div>
                     <div className="flex-1">
                       <h4 className="font-semibold text-white text-sm">{pl.name}</h4>
-                      <p className="text-xs text-gray-500">{pl.songs.length} songs</p>
+                      <p className="text-xs text-white/65">{pl.songs.length} songs</p>
                     </div>
                   </div>
                 ))}
@@ -1478,7 +1494,7 @@ export default function App() {
                       value={renameDraft}
                       onChange={(e) => setRenameDraft(e.target.value)}
                       aria-label="Playlist name"
-                      className="flex-1 min-w-0 bg-panel px-4 py-2 rounded-xl outline-none text-white text-sm border border-line focus:border-brand"
+                      className="flex-1 min-w-0 bg-black/25 px-4 py-2 rounded-xl outline-none text-white text-sm border border-line focus:border-brand"
                     />
                     <button type="submit" disabled={!renameDraft.trim()} className="px-4 rounded-xl bg-brand text-black text-sm font-bold disabled:opacity-40">Save</button>
                   </form>
@@ -1500,7 +1516,7 @@ export default function App() {
                     <img src={song.thumbnail} alt="" className="w-12 h-12 rounded-xl object-cover" />
                     <div className="flex-1 overflow-hidden">
                       <h4 className="font-semibold text-white text-sm truncate">{song.title}</h4>
-                      <p className="text-xs text-gray-400 truncate">{song.artist}</p>
+                      <p className="text-xs text-white/65 truncate">{song.artist}</p>
                     </div>
                     {!currentViewPlaylist.isAuto && (
                       <button onClick={(e) => { e.stopPropagation(); removeFromPlaylist(song.id); }} aria-label={`Remove ${song.title} from playlist`} className="p-2 shrink-0 text-white/40 hover:text-red-400"><X size={16} /></button>
@@ -1512,7 +1528,7 @@ export default function App() {
           )}
           {/* PROFILE (LISTENING STATS) VIEW */}
           {activeTab === 'Profile' && (
-            <div className="p-6 pt-12 h-full bg-surface overflow-y-auto no-scrollbar">
+            <div className="p-6 pt-12 h-full overflow-y-auto no-scrollbar">
               <div className="text-center mb-10">
                 <div className="w-24 h-24 rounded-full bg-gradient-to-br from-brand to-accent mx-auto p-1 mb-4 shadow-xl">
                   <img src="/logo.png" className="w-full h-full rounded-full border-4 border-surface object-cover" alt="User" />
@@ -1562,7 +1578,8 @@ export default function App() {
 
 
   return (
-    <div className="flex items-center justify-center bg-black overflow-hidden font-['Outfit'] aurora-bg" style={{ height: '100dvh' }}>
+    <div className="flex items-center justify-center relative overflow-hidden font-['Outfit']" style={{ height: '100dvh' }}>
+      <Backdrop thumbnail={(currentSong ?? trendingSongs[0])?.thumbnail} />
 
       {/* YouTube player (kept off-screen; the UI below controls it) */}
       {currentSong && (
@@ -1593,7 +1610,7 @@ export default function App() {
             }}
             onEnded={() => playNext(true)}
             onError={handlePlayerError}
-            volume={1}
+            volume={volume}
             width="200px"
             height="200px"
           />
@@ -1601,7 +1618,7 @@ export default function App() {
       )}
 
       {/* App Container - Mobile Layout (Premium Dark Theme) */}
-      <div className="w-full h-[100dvh] max-w-[450px] bg-surface shadow-2xl relative overflow-hidden flex flex-col md:hidden text-white/70">
+      <div className="w-full h-[100dvh] max-w-[450px] relative overflow-hidden flex flex-col md:hidden text-white/70">
 
         {/* Offline Banner */}
         {!isOnline && (
@@ -1628,7 +1645,7 @@ export default function App() {
             return (
               <div className="overflow-x-hidden animate-fade-in">
                 {/* Editorial Hero Header */}
-                <div className="relative px-6 pt-12 pb-6 overflow-hidden mesh-gradient">
+                <div className="relative px-6 pt-12 pb-6 overflow-hidden">
                   {/* Top Bar */}
                   <div className="flex items-center justify-between mb-7 relative z-10">
                     <div className="flex items-center gap-3">
@@ -1655,7 +1672,7 @@ export default function App() {
                   <div className="relative z-10 animate-slide-up-premium">
                     <div 
                       onClick={playFeatured}
-                      className="bg-gradient-to-br from-white/15 to-white/[0.03] rounded-[28px] p-4 border border-white/10 shadow-2xl group cursor-pointer active:scale-[0.98] transition-all overflow-hidden relative"
+                      className="glass-panel rounded-[28px] p-4 group cursor-pointer active:scale-[0.98] transition-all overflow-hidden relative"
                     >
                       {/* Dynamic Background Glow */}
                       <div 
@@ -1938,8 +1955,8 @@ export default function App() {
 
           {/* FAVORITES VIEW */}
           {activeTab === 'Favorites' && (
-            <div className="overflow-x-hidden min-h-screen bg-surface animate-fade-in animate-slide-up-premium">
-              <div className="px-5 pt-12 pb-6 flex flex-col justify-end" style={{ background: `linear-gradient(to bottom, ${dominantColor}66 0%, var(--color-surface) 100%)` }}>
+            <div className="overflow-x-hidden min-h-screen animate-fade-in animate-slide-up-premium">
+              <div className="px-5 pt-12 pb-6 flex flex-col justify-end" style={{ background: `linear-gradient(to bottom, ${dominantColor}66 0%, transparent 100%)` }}>
                 <div onClick={() => setActiveTab('Home')} className="mb-6 bg-black/20 w-11 h-11 rounded-full flex items-center justify-center cursor-pointer hover:bg-black/40 active:scale-95 transition-all">
                   <ArrowLeft size={20} className="text-white" />
                 </div>
@@ -1976,8 +1993,8 @@ export default function App() {
 
           {/* LISTEN HISTORY VIEW */}
           {activeTab === 'History' && (
-            <div className="overflow-x-hidden min-h-screen bg-surface animate-fade-in animate-slide-up-premium">
-              <div className="px-5 pt-12 pb-6" style={{ background: `linear-gradient(to bottom, ${dominantColor}55 0%, var(--color-surface) 100%)` }}>
+            <div className="overflow-x-hidden min-h-screen animate-fade-in animate-slide-up-premium">
+              <div className="px-5 pt-12 pb-6" style={{ background: `linear-gradient(to bottom, ${dominantColor}55 0%, transparent 100%)` }}>
                 <button onClick={() => setActiveTab('Home')} className="mb-4 w-11 h-11 bg-black/20 rounded-full flex items-center justify-center hover:bg-black/30 active:scale-95 transition-all">
                   <ArrowLeft size={18} className="text-white" />
                 </button>
@@ -2027,7 +2044,7 @@ export default function App() {
 
           {/* SEARCH VIEW */}
           {activeTab === 'Search' && (
-            <div className="p-4 pb-0 pt-10 flex flex-col h-full bg-surface animate-fade-in animate-slide-up-premium">
+            <div className="p-4 pb-0 pt-10 flex flex-col h-full animate-fade-in animate-slide-up-premium">
               <h1 className="text-3xl font-bold text-white tracking-tight mb-4">Search</h1>
               <div className="mb-4 shrink-0">
                 <SearchBox
@@ -2162,20 +2179,7 @@ export default function App() {
               swipeTouchStartY.current = null;
             }}
           >
-            {/* PREMIUM BACKGROUND: Immersive Blurred Background (Apple Music Style) */}
-            {currentSong && (
-              <>
-                <div className="absolute inset-0 z-0 overflow-hidden pointer-events-none">
-                  <img {...highResCover(currentSong.thumbnail)} alt="bg" className="w-full h-full object-cover scale-[1.5] blur-[80px] opacity-60 transition-all duration-1000" />
-                </div>
-                {/* Dynamic Gradient Overlay */}
-                <div
-                  className="absolute inset-0 z-0 opacity-80 pointer-events-none mix-blend-multiply transition-all duration-1000"
-                  style={{ background: `linear-gradient(to bottom, transparent 0%, var(--color-surface) 90%)` }}
-                ></div>
-                <div className="absolute inset-0 z-0 bg-black/30 pointer-events-none"></div>
-              </>
-            )}
+            <Backdrop thumbnail={currentSong.thumbnail} />
             {/* Drag Handle */}
             <div className="flex justify-center pt-4 pb-2 z-10 relative cursor-pointer" onClick={() => setIsPlayerExpanded(false)}>
               <div className="w-10 h-1 rounded-full bg-white/25" />
@@ -2194,7 +2198,7 @@ export default function App() {
             </div>
 
             {currentSong ? (
-              <div className="flex-1 flex flex-col items-center px-6 relative z-10 w-full overflow-y-auto no-scrollbar pb-24">
+              <div className="flex-1 flex flex-col items-center px-4 relative z-10 w-full overflow-y-auto no-scrollbar pb-24">
                 {/* PREMIUM: Audio Visualizer / Glowing Halo around Image */}
                 <div
                   onDoubleClick={() => {
@@ -2223,8 +2227,9 @@ export default function App() {
 
                 <p className="text-xs text-white/50 mt-3">Double tap art to change theme</p>
 
+                <div className="glass-panel rounded-[32px] w-full max-w-[380px] shrink-0 mt-5 mb-7 p-4 flex flex-col items-center">
                 {/* Song Info */}
-                <div key={`info-${currentSong.id}`} className="w-full max-w-[340px] mt-7 mb-4 flex items-center gap-3 rise">
+                <div key={`info-${currentSong.id}`} className="w-full max-w-[340px] mt-1 mb-4 flex items-center gap-3 rise">
                   <div className="flex-1 min-w-0">
                     <h2 className="text-[22px] font-bold text-white truncate leading-tight">{cleanTitle(currentSong.title)}</h2>
                     <p className="text-[16px] text-white/60 font-medium mt-1 truncate">{currentSong.artist?.replace(/ - Topic| VEVO/gi, '') || 'Unknown Artist'}</p>
@@ -2267,7 +2272,7 @@ export default function App() {
                 </div>
 
                 {/* Controls */}
-                <div className="flex items-center justify-between w-full max-w-[340px] mt-5 mb-7">
+                <div className="flex items-center justify-between w-full max-w-[340px] mt-5 mb-6">
                   <button onClick={shuffleQueue} aria-label="Shuffle queue" className="w-11 h-11 flex items-center justify-center text-white/70 transition-transform active:scale-75"><Shuffle size={20} /></button>
                   <button onClick={playPrev} aria-label="Previous song" className="w-13 h-13 btn-soft rounded-full flex items-center justify-center text-white"><SkipBack size={24} fill="currentColor" /></button>
 
@@ -2284,7 +2289,7 @@ export default function App() {
                 </div>
 
                 {/* Bottom Tool Bar */}
-                <div className="grid grid-cols-6 w-full max-w-[340px] mb-8 relative rounded-[24px] bg-white/[0.06] border border-white/10 py-1.5">
+                <div className="grid grid-cols-6 w-full max-w-[340px] relative rounded-[24px] bg-black/20 border border-white/10 py-1.5">
                   <button onClick={() => setShowSleepModal(true)} className={`tool-btn ${sleepMinutesLeft > 0 ? 'text-brand' : ''}`}>
                     <Clock size={20} className={sleepMinutesLeft > 0 ? 'animate-pulse' : ''} />
                     <span>{sleepMinutesLeft > 0 ? `${sleepMinutesLeft}m` : 'Timer'}</span>
@@ -2305,7 +2310,7 @@ export default function App() {
                       <span>{playbackSpeed}x</span>
                     </button>
                     {showSpeedMenu && (
-                      <div className="absolute bottom-16 left-1/2 -translate-x-1/2 bg-card border border-line rounded-2xl shadow-2xl p-2 z-50 flex flex-col gap-1 min-w-[80px]">
+                      <div className="absolute bottom-16 left-1/2 -translate-x-1/2 bg-sheet border border-line rounded-2xl shadow-2xl p-2 z-50 flex flex-col gap-1 min-w-[80px]">
                         {[0.5, 0.75, 1, 1.25, 1.5, 2].map(s => (
                           <button key={s} onClick={() => { setPlaybackSpeed(s); setShowSpeedMenu(false); showToast(`Speed: ${s}x 🎚️`, 'info'); }}
                             className={`text-sm font-bold px-3 py-1.5 rounded-xl transition-all ${playbackSpeed === s ? 'bg-brand text-black' : 'text-white hover:bg-line'}`}
@@ -2329,6 +2334,8 @@ export default function App() {
                     <Headphones size={20} />
                     <span>YT Music</span>
                   </button>
+                </div>
+
                 </div>
 
                 {/* Mobile Up Next Mini preview */}
@@ -2386,10 +2393,10 @@ export default function App() {
         {/* SLEEP TIMER MODAL */}
         {showSleepModal && (
           <div className="absolute inset-0 z-50 bg-panel/90 backdrop-blur-sm flex flex-col justify-end transition-all">
-            <div className="bg-card rounded-t-3xl p-6 border-t border-line animate-slide-up shadow-[0_-20px_40px_rgba(0,0,0,0.5)]">
+            <div className="bg-sheet rounded-t-3xl p-6 border-t border-line animate-slide-up shadow-[0_-20px_40px_rgba(0,0,0,0.5)]">
               <div className="flex items-center justify-between mb-6">
                 <h3 className="text-white font-bold text-lg flex items-center gap-2"><Clock size={20} className="text-brand" /> Sleep Timer</h3>
-                <button onClick={() => setShowSleepModal(false)} className="p-2 bg-line rounded-full text-gray-400 hover:text-white transition-colors">
+                <button onClick={() => setShowSleepModal(false)} className="p-2 bg-line rounded-full text-white/65 hover:text-white transition-colors">
                   <X size={16} />
                 </button>
               </div>
@@ -2409,20 +2416,17 @@ export default function App() {
           </div>
         )}
 
-        {/* Solid backdrop, so scrolling content does not show around the bottom menu and mini player */}
+        {/* Frosted zone, so scrolling content cannot be read around the bottom menu and mini player */}
         <div
-          className="absolute inset-x-0 bottom-0 z-30 pointer-events-none"
-          style={{
-            height: currentSong ? 'calc(11.5rem + env(safe-area-inset-bottom))' : 'calc(7.5rem + env(safe-area-inset-bottom))',
-            background: 'linear-gradient(to top, var(--color-surface) calc(100% - 2.5rem), transparent)'
-          }}
+          className="absolute inset-x-0 bottom-0 z-30 pointer-events-none bottom-frost"
+          style={{ height: currentSong ? 'calc(12.25rem + env(safe-area-inset-bottom))' : 'calc(7.5rem + env(safe-area-inset-bottom))' }}
         />
 
         {/* PREMIUM MOBILE MINI PLAYER (Floating Control with sleek Glassmorphism) */}
         {currentSong && !isPlayerExpanded && (
           <div
             onClick={() => setIsPlayerExpanded(true)}
-            className="absolute left-4 right-4 bg-card rounded-[24px] p-2.5 flex items-center gap-3 shadow-[0_25px_60px_rgba(0,0,0,0.8)] z-40 cursor-pointer animate-slide-up overflow-hidden group border border-white/10"
+            className="absolute left-4 right-4 glass-panel rounded-[24px] p-2.5 flex items-center gap-3 z-40 cursor-pointer animate-slide-up overflow-hidden group"
             style={{ bottom: 'calc(6rem + env(safe-area-inset-bottom))' }}
           >
             {/* Dynamic Ambient Glow behind art */}
@@ -2459,7 +2463,7 @@ export default function App() {
 
         {/* PREMIUM FLOATING NAVIGATION ISLAND — hidden under the full player, where it covered the buttons */}
         {!(currentSong && isPlayerExpanded) && (
-        <div className="absolute bottom-6 left-1/2 -translate-x-1/2 w-[min(380px,94%)] h-16 bg-card rounded-full border border-white/10 grid grid-cols-4 p-1.5 z-[60] shadow-[0_20px_50px_rgba(0,0,0,0.5)] animate-slide-up-premium">
+        <div className="absolute bottom-6 left-1/2 -translate-x-1/2 w-[min(380px,94%)] h-16 glass-panel rounded-full grid grid-cols-4 p-1.5 z-[60] animate-slide-up-premium">
           {/* Highlight that slides to the open tab */}
           <span
             aria-hidden="true"
@@ -2490,34 +2494,28 @@ export default function App() {
       </div >
 
       {/* App Container - Desktop Layout */}
-      <div className="hidden md:flex w-full max-w-[1300px] h-[90vh] max-h-[900px] bg-panel rounded-[36px] shadow-[0_20px_80px_rgba(0,0,0,0.7)] relative overflow-hidden text-[#a0a3b1]">
+      <div className="hidden md:flex w-full h-full relative overflow-hidden text-white/75">
 
         {/* LEFT SIDEBAR */}
-        <div className="w-56 bg-card flex flex-col pt-8 pb-8 px-6 border-r border-line shrink-0 z-10">
-          {/* Logo */}
-          <div className="flex items-center gap-3 mb-10 px-1">
-            <img src="/logo.png" alt="Isai" className="h-10 w-10 object-cover rounded-xl shadow-xl" style={{ boxShadow: `0 8px 24px ${dominantColor}44` }} />
-            <span className="text-white tracking-tighter text-2xl font-black italic">ISAI</span>
-          </div>
+        <div className="w-28 bg-black/25 flex flex-col items-center py-7 px-3 border-r border-white/10 shrink-0 z-10">
+          <img src="/logo.png" alt="Isai" className="h-12 w-12 object-cover rounded-2xl shadow-xl mb-9" />
 
           {/* Nav Links */}
-          <nav className="flex-1 space-y-1">
+          <nav className="w-full space-y-2">
             {[
-              { icon: <Home size={18} />, label: 'Explore', tab: 'Home' },
-              { icon: <Search size={18} />, label: 'Search', tab: 'Search' },
-              { icon: <Heart size={18} />, label: 'Favorites', tab: 'Favorites' },
-              { icon: <History size={18} />, label: 'History', tab: 'History' },
-              { icon: <List size={18} />, label: 'Playlists', tab: 'Playlists' },
+              { icon: <Home size={22} />, label: 'Explore', tab: 'Home' },
+              { icon: <Search size={22} />, label: 'Search', tab: 'Search' },
+              { icon: <Heart size={22} />, label: 'Favorites', tab: 'Favorites' },
+              { icon: <History size={22} />, label: 'History', tab: 'History' },
+              { icon: <List size={22} />, label: 'Playlists', tab: 'Playlists' },
             ].map((item) => (
               <button
                 key={item.tab}
                 onClick={() => setActiveTab(item.tab)}
-                className={`w-full flex items-center gap-3 px-3 py-3 rounded-xl text-sm font-semibold transition-all ${
-                  activeTab === item.tab
-                    ? 'text-white'
-                    : 'text-[#6b6f80] hover:text-white hover:bg-white/5'
+                aria-current={activeTab === item.tab ? 'page' : undefined}
+                className={`w-full flex flex-col items-center gap-1.5 py-3 rounded-2xl text-xs font-medium transition-all ${
+                  activeTab === item.tab ? 'glass-panel text-brand' : 'text-white/70 hover:text-white hover:bg-white/5'
                 }`}
-                style={activeTab === item.tab ? { backgroundColor: `${dominantColor}22`, color: dominantColor } : {}}
               >
                 {item.icon}
                 <span>{item.label}</span>
@@ -2528,12 +2526,12 @@ export default function App() {
         </div>
 
         {/* MIDDLE COLUMN */}
-        <div className="flex-1 flex flex-col overflow-hidden bg-panel">
+        <div className="flex-1 min-w-0 flex flex-col overflow-hidden">
           {/* Top Bar — with Search always visible at top */}
-          <div className="flex items-center gap-4 px-8 pt-6 pb-4 shrink-0 border-b border-card">
+          <div className="flex items-center gap-4 px-8 pt-6 pb-4 shrink-0">
             {/* Greeting + Title */}
             <div className="shrink-0">
-              <p className="text-[#6b6f80] text-[10px] font-black uppercase tracking-widest">
+              <p className="text-white/65 text-[10px] font-black uppercase tracking-widest">
                 {(() => { const h = new Date().getHours(); return h < 12 ? 'Good Morning ☀️' : h < 17 ? 'Good Afternoon 🌤️' : h < 21 ? 'Good Evening 🌆' : 'Good Night 🌙'; })()}
               </p>
               <h1 className="text-white text-base font-black mt-0.5 whitespace-nowrap">Explore &amp; Discover</h1>
@@ -2545,14 +2543,14 @@ export default function App() {
                 value={searchQuery}
                 onChange={setSearchQuery}
                 onSearch={searchFor}
-                inputClassName="w-full bg-card pl-10 pr-4 py-2.5 rounded-xl outline-none text-white text-sm border border-line focus:border-[#3a3d52] transition-colors"
+                inputClassName="w-full bg-card pl-10 pr-4 py-2.5 rounded-full outline-none text-white placeholder:text-white/60 text-sm border border-line focus:border-brand transition-colors"
               >
-                <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#4a4f62]" size={15} />
+                <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-white/65" size={15} />
               </SearchBox>
             </div>
 
             {/* Profile icon */}
-            <button onClick={() => setActiveTab('Profile')} className="w-9 h-9 bg-card rounded-full flex items-center justify-center text-[#6b6f80] hover:text-white transition-all border border-line shrink-0">
+            <button onClick={() => setActiveTab('Profile')} className="w-9 h-9 bg-card rounded-full flex items-center justify-center text-white/65 hover:text-white transition-all border border-line shrink-0">
               <User size={16} />
             </button>
           </div>
@@ -2562,11 +2560,65 @@ export default function App() {
             {/* ═══ HOME / EXPLORE TAB ═══ */}
             {activeTab === 'Home' && (
               <div className="animate-fade-in">
+                {heroSong && (
+                  <div className="glass-panel glass-blur rounded-[32px] flex min-h-[380px] mb-9 overflow-hidden rise">
+                    <div className="relative w-[40%] shrink-0 rounded-[32px] overflow-hidden border-r border-white/20">
+                      <img key={heroSong.id} {...highResCover(heroSong.thumbnail)} alt="" className="absolute inset-0 w-full h-full object-cover animate-fade-in" />
+                    </div>
+                    <div className="flex-1 min-w-0 flex flex-col justify-center p-6 lg:p-10">
+                      <div className="flex items-start gap-3">
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-center gap-2.5 text-xs font-medium uppercase tracking-wider text-white/70 mb-2">
+                            <Equalizer bars={4} playing={isPlaying} color="var(--color-brand)" barClassName="max-w-[3px]" className="h-5 w-6 flex items-end gap-[3px]" />
+                            {!currentSong ? 'Trending now' : isPlaying ? 'Now playing' : 'Paused'}
+                          </div>
+                          <h2 className="text-white text-2xl lg:text-4xl font-bold tracking-tight leading-tight line-clamp-2">{cleanTitle(heroSong.title)}</h2>
+                          <p className="text-white/75 lg:text-lg truncate mt-1.5">{heroSong.artist?.replace(/ - Topic| VEVO/gi, '')}</p>
+                        </div>
+                        <AnimatedHeart className="w-12 h-12 btn-soft rounded-full shrink-0" size={20} isFavorite={favoriteIds.has(heroSong.id)} onClick={(e) => toggleFavorite(e, heroSong)} />
+                        <button onClick={() => setShowSongOptions(heroSong)} aria-label="More options" className="w-12 h-12 btn-soft rounded-full shrink-0 flex items-center justify-center text-white"><MoreHorizontal size={20} /></button>
+                      </div>
+
+                      <div className="mt-7">
+                        <GlassRange aria-label="Song position" value={progress} max={duration || 1} onChange={handleSeek} disabled={!currentSong} />
+                        <div className="flex justify-between text-sm text-white/75 tabular-nums mt-2">
+                          <span>{formatTime(progress)}</span>
+                          <span>{formatTime(duration || heroSong.durationSeconds)}</span>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-between mt-3">
+                        <button onClick={shuffleQueue} aria-label="Shuffle queue" className="w-11 h-11 flex items-center justify-center text-white/75 hover:text-white active:scale-75 transition-all"><Shuffle size={21} /></button>
+                        <button onClick={playPrev} aria-label="Previous song" className="w-12 h-12 flex items-center justify-center text-white active:scale-75 transition-all"><SkipBack size={28} fill="currentColor" /></button>
+                        <button
+                          onClick={() => currentSong ? togglePlay() : playFromList(trendingSongs, 0)}
+                          aria-label={isPlaying ? 'Pause' : 'Play'}
+                          className={`w-20 h-20 rounded-full btn-brand flex items-center justify-center ${isPlaying ? 'play-ring' : ''}`}
+                        >
+                          <PlayPauseIcon playing={isPlaying} size={34} />
+                        </button>
+                        <button onClick={playNext} aria-label="Next song" className="w-12 h-12 flex items-center justify-center text-white active:scale-75 transition-all"><SkipForward size={28} fill="currentColor" /></button>
+                        <button onClick={toggleRepeat} aria-label="Repeat song" aria-pressed={isRepeat} className={`w-11 h-11 rounded-full flex items-center justify-center active:scale-75 transition-all ${isRepeat ? 'text-brand bg-brand/15' : 'text-white/75 hover:text-white'}`}><Repeat size={21} /></button>
+                      </div>
+
+                      <div className="mt-6 h-14 px-4 rounded-full bg-black/20 border border-white/15 flex items-center gap-3">
+                        <button onClick={() => setVolume(v => (v > 0 ? 0 : 1))} aria-label={volume > 0 ? 'Mute' : 'Unmute'} className="text-white/85 hover:text-white p-2">
+                          {volume > 0 ? <Volume2 size={20} /> : <VolumeX size={20} />}
+                        </button>
+                        <div className="flex-1 max-w-[220px]"><GlassRange aria-label="Volume" value={volume} max={1} onChange={(e) => setVolume(Number(e.target.value))} /></div>
+                        <span className="flex-1" />
+                        <button onClick={() => openLyrics(heroSong)} aria-label="Lyrics" title="Lyrics" className="text-white/85 hover:text-white p-2"><Mic2 size={20} /></button>
+                        <button onClick={() => shareSong(heroSong)} aria-label="Share" title="Share" className="text-white/85 hover:text-white p-2"><Share2 size={20} /></button>
+                        <button onClick={() => openInYouTubeMusic(heroSong)} aria-label="Open in YouTube Music" title="YouTube Music" className="text-white/85 hover:text-white p-2"><Headphones size={20} /></button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
                 {/* Music Directors */}
                 <div className="mb-7">
                   <div className="flex items-center justify-between mb-4">
                     <h2 className="text-white font-bold text-base">Music Directors</h2>
-                    <span className="text-xs font-bold uppercase tracking-widest" style={{ color: dominantColor }}>See all</span>
                   </div>
                   <div className="flex gap-5 overflow-x-auto no-scrollbar pb-1">
                     {MUSIC_DIRECTORS.slice(0, 6).map((director) => (
@@ -2592,7 +2644,7 @@ export default function App() {
                 <div>
                   <div className="flex items-center justify-between mb-4">
                     <h2 className="text-white font-bold text-base flex items-center gap-2">
-                      <List size={15} className="inline-block" style={{ color: dominantColor }} /> Up Next {queueMood && queue.length > 0 && `· ${MOOD_LABELS[queueMood]}`}
+                      <List size={15} className="inline-block text-brand" /> Up Next {queueMood && queue.length > 0 && `· ${MOOD_LABELS[queueMood]}`}
                     </h2>
                     {isFetchingQueue && (
                       <div className="w-3 h-3 border-2 border-t-transparent rounded-full animate-spin" style={{ borderColor: dominantColor, borderTopColor: 'transparent' }} />
@@ -2610,10 +2662,10 @@ export default function App() {
                             currentSong?.id === song.id ? 'bg-card border-line' : 'hover:bg-card'
                           }`}
                         >
-                          <span className="text-[11px] font-bold text-[#3a3d52] w-5 text-center shrink-0 group-hover:hidden">
+                          <span className="text-[11px] font-bold text-white/55 w-5 text-center shrink-0 group-hover:hidden">
                             {currentSong?.id === song.id ? '' : idx + 1}
                           </span>
-                          <Play size={11} fill="currentColor" className="text-[#6b6f80] shrink-0 hidden group-hover:block w-5" />
+                          <Play size={11} fill="currentColor" className="text-white/65 shrink-0 hidden group-hover:block w-5" />
 
                           <div className="relative shrink-0">
                             <img src={song.thumbnail} alt="" className="w-10 h-10 rounded-lg object-cover shadow-sm" />
@@ -2634,18 +2686,18 @@ export default function App() {
                               style={currentSong?.id === song.id ? { color: dominantColor } : {}}>
                               {cleanTitle(song.title)}
                             </h4>
-                            <p className="text-[#6b6f80] text-[11px] truncate mt-0.5">{song.artist?.replace(/ - Topic| VEVO/gi, '')}</p>
+                            <p className="text-white/65 text-[11px] truncate mt-0.5">{song.artist?.replace(/ - Topic| VEVO/gi, '')}</p>
                           </div>
 
                           {song.durationSeconds > 0 && (
-                            <span className="text-[10px] text-[#3a3d52] font-mono shrink-0 group-hover:hidden">
+                            <span className="text-[10px] text-white/55 font-mono shrink-0 group-hover:hidden">
                               {Math.floor(song.durationSeconds / 60)}:{String(song.durationSeconds % 60).padStart(2,'0')}
                             </span>
                           )}
 
                           <button
                             onClick={(e) => { e.stopPropagation(); setShowSongOptions(song); }}
-                            className="text-[#6b6f80] hover:text-white transition-colors shrink-0 opacity-0 group-hover:opacity-100 p-1"
+                            className="text-white/65 hover:text-white transition-colors shrink-0 opacity-0 group-hover:opacity-100 p-1"
                           >
                             <MoreVertical size={14} />
                           </button>
@@ -2662,7 +2714,7 @@ export default function App() {
               <div className="animate-fade-in">
                 <div className="flex items-center justify-between mb-4">
                   <h2 className="text-white font-bold text-base flex items-center gap-2">
-                    {songs.length > 0 && <><Search size={15} style={{ color: dominantColor }} /> Search Results <span className="text-[11px] font-normal text-[#6b6f80]">({songs.length})</span></>}
+                    {songs.length > 0 && <><Search size={15} style={{ color: dominantColor }} /> Search Results <span className="text-[11px] font-normal text-white/65">({songs.length})</span></>}
                     {songs.length === 0 && <>Search for songs</>}
                   </h2>
                   {loading && <div className="w-3 h-3 border-2 border-t-transparent rounded-full animate-spin" style={{ borderColor: dominantColor, borderTopColor: 'transparent' }} />}
@@ -2678,10 +2730,10 @@ export default function App() {
                           currentSong?.id === song.id ? 'bg-card border-line' : 'hover:bg-card'
                         }`}
                       >
-                        <span className="text-[11px] font-bold text-[#3a3d52] w-5 text-center shrink-0 group-hover:hidden">
+                        <span className="text-[11px] font-bold text-white/55 w-5 text-center shrink-0 group-hover:hidden">
                           {currentSong?.id === song.id ? '' : idx + 1}
                         </span>
-                        <Play size={11} fill="currentColor" className="text-[#6b6f80] shrink-0 hidden group-hover:block w-5" />
+                        <Play size={11} fill="currentColor" className="text-white/65 shrink-0 hidden group-hover:block w-5" />
 
                         <div className="relative shrink-0">
                           <img src={song.thumbnail} alt="" className="w-10 h-10 rounded-lg object-cover shadow-sm" />
@@ -2702,18 +2754,18 @@ export default function App() {
                             style={currentSong?.id === song.id ? { color: dominantColor } : {}}>
                             {cleanTitle(song.title)}
                           </h4>
-                          <p className="text-[#6b6f80] text-[11px] truncate mt-0.5">{song.artist?.replace(/ - Topic| VEVO/gi, '')}</p>
+                          <p className="text-white/65 text-[11px] truncate mt-0.5">{song.artist?.replace(/ - Topic| VEVO/gi, '')}</p>
                         </div>
 
                         {song.durationSeconds > 0 && (
-                          <span className="text-[10px] text-[#3a3d52] font-mono shrink-0 group-hover:hidden">
+                          <span className="text-[10px] text-white/55 font-mono shrink-0 group-hover:hidden">
                             {Math.floor(song.durationSeconds / 60)}:{String(song.durationSeconds % 60).padStart(2,'0')}
                           </span>
                         )}
 
                         <button
                           onClick={(e) => { e.stopPropagation(); setShowSongOptions(song); }}
-                          className="text-[#6b6f80] hover:text-white transition-colors shrink-0 opacity-0 group-hover:opacity-100 p-1"
+                          className="text-white/65 hover:text-white transition-colors shrink-0 opacity-0 group-hover:opacity-100 p-1"
                         >
                           <MoreVertical size={14} />
                         </button>
@@ -2737,7 +2789,7 @@ export default function App() {
                 <div className="flex items-center justify-between mb-4">
                   <h2 className="text-white font-bold text-base flex items-center gap-2">
                     <Heart size={15} fill={dominantColor} style={{ color: dominantColor }} /> Liked Songs
-                    {favorites.length > 0 && <span className="text-[11px] font-normal text-[#6b6f80]">({favorites.length})</span>}
+                    {favorites.length > 0 && <span className="text-[11px] font-normal text-white/65">({favorites.length})</span>}
                   </h2>
                   {listPlayButtons(favorites)}
                 </div>
@@ -2752,10 +2804,10 @@ export default function App() {
                           currentSong?.id === song.id ? 'bg-card border-line' : 'hover:bg-card'
                         }`}
                       >
-                        <span className="text-[11px] font-bold text-[#3a3d52] w-5 text-center shrink-0 group-hover:hidden">
+                        <span className="text-[11px] font-bold text-white/55 w-5 text-center shrink-0 group-hover:hidden">
                           {currentSong?.id === song.id ? '' : idx + 1}
                         </span>
-                        <Play size={11} fill="currentColor" className="text-[#6b6f80] shrink-0 hidden group-hover:block w-5" />
+                        <Play size={11} fill="currentColor" className="text-white/65 shrink-0 hidden group-hover:block w-5" />
 
                         <div className="relative shrink-0">
                           <img src={song.thumbnail} alt="" className="w-10 h-10 rounded-lg object-cover shadow-sm" />
@@ -2776,11 +2828,11 @@ export default function App() {
                             style={currentSong?.id === song.id ? { color: dominantColor } : {}}>
                             {cleanTitle(song.title)}
                           </h4>
-                          <p className="text-[#6b6f80] text-[11px] truncate mt-0.5">{song.artist?.replace(/ - Topic| VEVO/gi, '')}</p>
+                          <p className="text-white/65 text-[11px] truncate mt-0.5">{song.artist?.replace(/ - Topic| VEVO/gi, '')}</p>
                         </div>
 
                         {song.durationSeconds > 0 && (
-                          <span className="text-[10px] text-[#3a3d52] font-mono shrink-0 group-hover:hidden">
+                          <span className="text-[10px] text-white/55 font-mono shrink-0 group-hover:hidden">
                             {Math.floor(song.durationSeconds / 60)}:{String(song.durationSeconds % 60).padStart(2,'0')}
                           </span>
                         )}
@@ -2795,7 +2847,7 @@ export default function App() {
                       <Heart size={32} style={{ color: dominantColor }} />
                     </div>
                     <p className="text-white font-bold text-sm mb-1">No liked songs yet</p>
-                    <p className="text-[#6b6f80] text-xs max-w-[200px]">Songs you like will appear here</p>
+                    <p className="text-white/65 text-xs max-w-[200px]">Songs you like will appear here</p>
                   </div>
                 )}
               </div>
@@ -2807,7 +2859,7 @@ export default function App() {
                 <div className="flex items-center justify-between mb-4">
                   <h2 className="text-white font-bold text-base flex items-center gap-2">
                     <Clock size={15} style={{ color: dominantColor }} /> Listen History
-                    {listenHistory.length > 0 && <span className="text-[11px] font-normal text-[#6b6f80]">({listenHistory.length})</span>}
+                    {listenHistory.length > 0 && <span className="text-[11px] font-normal text-white/65">({listenHistory.length})</span>}
                   </h2>
                 </div>
 
@@ -2821,10 +2873,10 @@ export default function App() {
                           currentSong?.id === song.id ? 'bg-card border-line' : 'hover:bg-card'
                         }`}
                       >
-                        <span className="text-[11px] font-bold text-[#3a3d52] w-5 text-center shrink-0 group-hover:hidden">
+                        <span className="text-[11px] font-bold text-white/55 w-5 text-center shrink-0 group-hover:hidden">
                           {currentSong?.id === song.id ? '' : idx + 1}
                         </span>
-                        <Play size={11} fill="currentColor" className="text-[#6b6f80] shrink-0 hidden group-hover:block w-5" />
+                        <Play size={11} fill="currentColor" className="text-white/65 shrink-0 hidden group-hover:block w-5" />
 
                         <div className="relative shrink-0">
                           <img src={song.thumbnail} alt="" className="w-10 h-10 rounded-lg object-cover shadow-sm" />
@@ -2845,18 +2897,18 @@ export default function App() {
                             style={currentSong?.id === song.id ? { color: dominantColor } : {}}>
                             {cleanTitle(song.title)}
                           </h4>
-                          <p className="text-[#6b6f80] text-[11px] truncate mt-0.5">{song.artist?.replace(/ - Topic| VEVO/gi, '')}</p>
+                          <p className="text-white/65 text-[11px] truncate mt-0.5">{song.artist?.replace(/ - Topic| VEVO/gi, '')}</p>
                         </div>
 
                         {song.playedAt && (
-                          <span className="text-[10px] text-[#3a3d52] font-mono shrink-0 group-hover:hidden">
+                          <span className="text-[10px] text-white/55 font-mono shrink-0 group-hover:hidden">
                             {new Date(song.playedAt).toLocaleDateString('en-GB', { day: '2-digit', month: 'short' })}
                           </span>
                         )}
 
                         <button
                           onClick={(e) => { e.stopPropagation(); setShowSongOptions(song); }}
-                          className="text-[#6b6f80] hover:text-white transition-colors shrink-0 opacity-0 group-hover:opacity-100 p-1"
+                          className="text-white/65 hover:text-white transition-colors shrink-0 opacity-0 group-hover:opacity-100 p-1"
                         >
                           <MoreVertical size={14} />
                         </button>
@@ -2869,7 +2921,7 @@ export default function App() {
                       <Clock size={32} style={{ color: dominantColor }} />
                     </div>
                     <p className="text-white font-bold text-sm mb-1">No history yet</p>
-                    <p className="text-[#6b6f80] text-xs max-w-[200px]">Songs you play will be tracked here</p>
+                    <p className="text-white/65 text-xs max-w-[200px]">Songs you play will be tracked here</p>
                   </div>
                 )}
               </div>
@@ -2880,15 +2932,15 @@ export default function App() {
           </div>
         </div>
 
-        {/* RIGHT PANEL — Now Playing (Redesigned) */}
-        <div className="w-[340px] bg-[#0f1018] flex flex-col border-l border-[#1e2030] shrink-0 z-10 overflow-hidden">
-          {currentSong ? (
+        {/* RIGHT PANEL — Now Playing. The home page has the big card instead. */}
+        {currentSong && activeTab !== 'Home' && (
+        <div className="w-[340px] glass-panel rounded-[28px] my-5 mr-5 flex flex-col shrink-0 z-10 overflow-hidden">
             <div className="flex flex-col h-full overflow-hidden">
 
               {/* ── TOP: Song Details (left) + Album Art (right) ── */}
               <div
                 className="relative shrink-0 px-5 pt-6 pb-5 overflow-hidden"
-                style={{ background: `linear-gradient(135deg, ${dominantColor}18 0%, #0f1018 80%)` }}
+                style={{ background: `linear-gradient(135deg, ${dominantColor}18 0%, transparent 80%)` }}
               >
                 {/* Blurred ambient background */}
                 <div
@@ -2903,15 +2955,15 @@ export default function App() {
                     <h3 className="text-white font-black text-[15px] leading-snug line-clamp-2 mb-1">
                       {cleanTitle(currentSong.title)}
                     </h3>
-                    <p className="text-[#6b6f80] text-[12px] font-medium truncate mb-3">
+                    <p className="text-white/65 text-[12px] font-medium truncate mb-3">
                       {currentSong.artist?.replace(/ - Topic| VEVO/gi, '') || 'Unknown Artist'}
                     </p>
                     <div className="flex items-center gap-2">
                       <AnimatedHeart size={16} isFavorite={favoriteIds.has(currentSong.id)} onClick={(e) => toggleFavorite(e, currentSong)} />
-                      <button onClick={() => shareSong(currentSong)} aria-label="Share" className="text-[#6b6f80] hover:text-white transition-colors">
+                      <button onClick={() => shareSong(currentSong)} aria-label="Share" className="text-white/65 hover:text-white transition-colors">
                         <Share2 size={15} />
                       </button>
-                      <button onClick={() => setShowSongOptions(currentSong)} aria-label="More options" className="text-[#6b6f80] hover:text-white transition-colors">
+                      <button onClick={() => setShowSongOptions(currentSong)} aria-label="More options" className="text-white/65 hover:text-white transition-colors">
                         <MoreHorizontal size={15} />
                       </button>
                     </div>
@@ -2943,10 +2995,10 @@ export default function App() {
               </div>
 
               {/* ── MIDDLE: Controls + Equalizer ── */}
-              <div className="shrink-0 px-5 py-4 bg-[#0f1018]">
+              <div className="shrink-0 px-5 py-4">
                 {/* Progress Bar */}
                 <div className="mb-3">
-                  <div className="relative w-full h-[5px] bg-[#1e2030] rounded-full mb-1.5 cursor-pointer group">
+                  <div className="relative w-full h-[5px] bg-white/15 rounded-full mb-1.5 cursor-pointer group">
                     <input
                       type="range"
                       min={0}
@@ -2972,7 +3024,7 @@ export default function App() {
                       }}
                     />
                   </div>
-                  <div className="flex justify-between text-[10px] text-[#4a4f62] font-mono font-bold">
+                  <div className="flex justify-between text-[10px] text-white/65 font-mono font-bold">
                     <span>{formatTime(progress)}</span>
                     <span>{formatTime(duration)}</span>
                   </div>
@@ -2980,26 +3032,23 @@ export default function App() {
 
                 {/* Music Controls */}
                 <div className="flex items-center justify-between mb-4">
-                  <button onClick={shuffleQueue} aria-label="Shuffle queue" className="text-[#4a4f62] hover:text-white transition-all active:scale-75 p-1">
+                  <button onClick={shuffleQueue} aria-label="Shuffle queue" className="text-white/65 hover:text-white transition-all active:scale-75 p-1">
                     <Shuffle size={16} />
                   </button>
-                  <button onClick={playPrev} className="text-[#a0a3b1] hover:text-white transition-all active:scale-75 p-1">
+                  <button onClick={playPrev} className="text-white/85 hover:text-white transition-all active:scale-75 p-1">
                     <SkipBack size={22} fill="currentColor" />
                   </button>
                   <button
                     onClick={togglePlay}
-                    className="w-[52px] h-[52px] rounded-full flex items-center justify-center shadow-xl transition-all hover:scale-105 active:scale-90"
-                    style={{ backgroundColor: dominantColor, boxShadow: isPlaying ? `0 0 24px ${dominantColor}88` : 'none' }}
+                    aria-label={isPlaying ? 'Pause' : 'Play'}
+                    className="w-[52px] h-[52px] rounded-full btn-brand flex items-center justify-center"
                   >
-                    {isPlaying
-                      ? <Pause size={22} fill="#0f1018" className="text-[#0f1018]" />
-                      : <Play size={22} fill="#0f1018" className="text-[#0f1018] ml-0.5" />
-                    }
+                    <PlayPauseIcon playing={isPlaying} size={22} />
                   </button>
-                  <button onClick={playNext} className="text-[#a0a3b1] hover:text-white transition-all active:scale-75 p-1">
+                  <button onClick={playNext} className="text-white/85 hover:text-white transition-all active:scale-75 p-1">
                     <SkipForward size={22} fill="currentColor" />
                   </button>
-                  <button onClick={toggleRepeat} aria-label="Repeat song" aria-pressed={isRepeat} className={`${isRepeat ? 'text-brand' : 'text-[#4a4f62]'} hover:text-white transition-all active:scale-75 p-1`}>
+                  <button onClick={toggleRepeat} aria-label="Repeat song" aria-pressed={isRepeat} className={`${isRepeat ? 'text-brand' : 'text-white/65'} hover:text-white transition-all active:scale-75 p-1`}>
                     <Repeat size={16} />
                   </button>
                 </div>
@@ -3009,7 +3058,7 @@ export default function App() {
               </div>
 
               {/* ── BOTTOM: Info / Lyrics Tabs ── */}
-              <div className="flex-1 min-h-0 flex flex-col border-t border-[#1e2030] overflow-hidden">
+              <div className="flex-1 min-h-0 flex flex-col border-t border-line overflow-hidden">
 
                 {/* Tab bar */}
                 <div className="flex shrink-0 px-5 pt-3 pb-0 gap-1">
@@ -3023,9 +3072,9 @@ export default function App() {
                       className={`flex items-center gap-1.5 px-4 py-2 rounded-xl text-[11px] font-black uppercase tracking-widest transition-all ${
                         desktopRightTab === tab.id
                           ? 'text-[#0f1018]'
-                          : 'text-[#4a4f62] hover:text-white hover:bg-card'
+                          : 'text-white/65 hover:text-white hover:bg-card'
                       }`}
-                      style={desktopRightTab === tab.id ? { backgroundColor: dominantColor } : {}}
+                      style={desktopRightTab === tab.id ? { backgroundColor: 'var(--color-brand)' } : {}}
                     >
                       {tab.icon}
                       {tab.label}
@@ -3080,7 +3129,7 @@ export default function App() {
                         <h3 className="text-white font-black text-[15px] leading-snug mb-1">
                           {cleanTitle(currentSong.title)}
                         </h3>
-                        <p className="text-[#6b6f80] text-[12px] font-medium">
+                        <p className="text-white/65 text-[12px] font-medium">
                           {currentSong.artist?.replace(/ - Topic| VEVO/gi, '') || 'Unknown Artist'}
                         </p>
                       </div>
@@ -3092,23 +3141,23 @@ export default function App() {
                           className={`flex-1 flex items-center justify-center gap-2 py-2.5 rounded-xl text-[11px] font-black uppercase tracking-wider transition-all border ${
                             favoriteIds.has(currentSong.id)
                               ? 'border-transparent text-[#0f1018]'
-                              : 'border-[#1e2030] text-[#6b6f80] hover:border-line hover:text-white'
+                              : 'border-line text-white/65 hover:border-line hover:text-white'
                           }`}
-                          style={favoriteIds.has(currentSong.id) ? { backgroundColor: dominantColor } : {}}
+                          style={favoriteIds.has(currentSong.id) ? { backgroundColor: 'var(--color-brand)' } : {}}
                         >
                           <Heart size={13} fill={favoriteIds.has(currentSong.id) ? '#0f1018' : 'none'} />
                           {favoriteIds.has(currentSong.id) ? 'Liked' : 'Like'}
                         </button>
                         <button
                           onClick={() => shareSong(currentSong)}
-                          className="flex-1 flex items-center justify-center gap-2 py-2.5 rounded-xl text-[11px] font-black uppercase tracking-wider border border-[#1e2030] text-[#6b6f80] hover:border-line hover:text-white transition-all"
+                          className="flex-1 flex items-center justify-center gap-2 py-2.5 rounded-xl text-[11px] font-black uppercase tracking-wider border border-line text-white/65 hover:border-line hover:text-white transition-all"
                         >
                           <Share2 size={13} />
                           Share
                         </button>
                         <button
                           onClick={() => setDesktopRightTab('lyrics')}
-                          className="flex-1 flex items-center justify-center gap-2 py-2.5 rounded-xl text-[11px] font-black uppercase tracking-wider border border-[#1e2030] text-[#6b6f80] hover:border-line hover:text-white transition-all"
+                          className="flex-1 flex items-center justify-center gap-2 py-2.5 rounded-xl text-[11px] font-black uppercase tracking-wider border border-line text-white/65 hover:border-line hover:text-white transition-all"
                         >
                           <Mic2 size={13} />
                           Lyrics
@@ -3120,7 +3169,7 @@ export default function App() {
                         href={`https://www.youtube.com/watch?v=${currentSong.id}`}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="flex items-center gap-2 px-3 py-2.5 rounded-xl border border-[#1e2030] hover:border-line text-[#6b6f80] hover:text-white transition-all text-[11px] font-semibold"
+                        className="flex items-center gap-2 px-3 py-2.5 rounded-xl border border-line hover:border-line text-white/65 hover:text-white transition-all text-[11px] font-semibold"
                       >
                         <div className="w-5 h-5 bg-red-600 rounded-sm flex items-center justify-center shrink-0">
                           <Play size={9} fill="white" className="text-white ml-0.5" />
@@ -3139,14 +3188,14 @@ export default function App() {
                           {[80, 60, 75, 55, 70, 40, 65, 50].map((w, i) => (
                             <div key={i} className="h-3 rounded-full skeleton" style={{ width: `${w}%` }} />
                           ))}
-                          <p className="text-[10px] text-[#4a4f62] font-bold mt-4 text-center uppercase tracking-widest">Fetching lyrics...</p>
+                          <p className="text-[10px] text-white/65 font-bold mt-4 text-center uppercase tracking-widest">Fetching lyrics...</p>
                         </div>
                       ) : desktopLyrics ? (
                         /* Lyrics content */
                         <div>
                           <div className="flex items-center gap-2 mb-4">
                             <Mic2 size={13} style={{ color: dominantColor }} />
-                            <span className="text-[10px] font-black uppercase tracking-[0.18em] text-[#6b6f80]">
+                            <span className="text-[10px] font-black uppercase tracking-[0.18em] text-white/65">
                               {cleanTitle(currentSong.title)}
                             </span>
                           </div>
@@ -3162,7 +3211,7 @@ export default function App() {
                             <Mic2 size={24} style={{ color: dominantColor }} />
                           </div>
                           <p className="text-white font-bold text-sm mb-1">Lyrics not available</p>
-                          <p className="text-[#4a4f62] text-[11px] leading-relaxed max-w-[200px]">
+                          <p className="text-white/65 text-[11px] leading-relaxed max-w-[200px]">
                             We couldn't find lyrics for this song right now.
                           </p>
                           <button
@@ -3181,17 +3230,8 @@ export default function App() {
               </div>
 
             </div>
-          ) : (
-            /* Empty state */
-            <div className="flex-1 flex flex-col items-center justify-center text-center px-6 opacity-20">
-              <div className="w-20 h-20 rounded-full bg-card flex items-center justify-center mb-4">
-                <Music size={32} />
-              </div>
-              <p className="text-white font-bold text-sm">Nothing playing</p>
-              <p className="text-xs mt-1 text-[#6b6f80]">Pick a song to start</p>
-            </div>
-          )}
         </div>
+        )}
 
       </div>
 
@@ -3199,7 +3239,7 @@ export default function App() {
         {/* Toast Notifications */}
         <div className="fixed top-4 left-0 right-0 z-[110] flex flex-col items-center gap-2 pointer-events-none px-4">
           {toasts.map(toast => (
-            <div key={toast.id} className={`flex items-center gap-3 px-4 py-3 rounded-2xl shadow-xl backdrop-blur-xl text-sm font-bold animate-slide-up-premium pointer-events-auto border ${toast.type === 'success' ? 'bg-[#1a2e1a]/90 border-brand/30 text-brand' : toast.type === 'error' ? 'bg-[#2e1a1a]/90 border-red-500/30 text-red-400' : 'bg-[#1a1a2e]/90 border-white/10 text-white/80'}`}>
+            <div key={toast.id} className={`flex items-center gap-3 px-4 py-3 rounded-2xl shadow-xl backdrop-blur-xl text-sm font-bold animate-slide-up-premium pointer-events-auto border ${toast.type === 'success' ? 'bg-sheet/90 border-brand/30 text-brand' : toast.type === 'error' ? 'bg-[#2e1a1a]/90 border-red-500/30 text-red-400' : 'bg-sheet/90 border-white/10 text-white/80'}`}>
               {toast.type === 'success' ? <CheckCircle2 size={16} /> : toast.type === 'error' ? <WifiOff size={16} /> : <Bell size={16} />}
               <span>{toast.message}</span>
             </div>
@@ -3253,7 +3293,7 @@ export default function App() {
         {showSongOptions && (
           <div className="fixed inset-0 z-[100] animate-fade-in">
             <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={() => setShowSongOptions(null)} />
-            <div className="absolute bottom-0 left-0 right-0 md:max-w-md md:mx-auto glass-dark max-md:bg-card! rounded-t-[40px] p-6 pb-[calc(2rem + env(safe-area-inset-bottom))] border-t border-white/10 animate-slide-up shadow-[0_-20px_60px_rgba(0,0,0,0.6)]">
+            <div className="absolute bottom-0 left-0 right-0 md:max-w-md md:mx-auto bg-sheet rounded-t-[40px] p-6 pb-[calc(2rem + env(safe-area-inset-bottom))] border-t border-white/10 animate-slide-up shadow-[0_-20px_60px_rgba(0,0,0,0.6)]">
               {/* Handle */}
               <div className="flex justify-center mb-6">
                 <div className="w-12 h-1.5 rounded-full bg-white/20" />
@@ -3302,10 +3342,10 @@ export default function App() {
         {/* PLAYLIST MODAL */}
         {showPlaylistModal.isOpen && (
           <div className="fixed inset-0 z-[100] bg-panel/90 backdrop-blur-sm flex flex-col justify-end transition-all">
-            <div className="w-full md:max-w-md md:mx-auto bg-card rounded-t-3xl p-6 border-t border-line animate-slide-up shadow-[0_-20px_40px_rgba(0,0,0,0.5)] max-h-[80vh] flex flex-col">
+            <div className="w-full md:max-w-md md:mx-auto bg-sheet rounded-t-3xl p-6 border-t border-line animate-slide-up shadow-[0_-20px_40px_rgba(0,0,0,0.5)] max-h-[80vh] flex flex-col">
               <div className="flex items-center justify-between mb-6 shrink-0">
                 <h3 className="text-white font-bold text-lg">Add to Playlist</h3>
-                <button onClick={() => setShowPlaylistModal({ isOpen: false, songInfo: null })} className="p-2 bg-line rounded-full text-gray-400 hover:text-white transition-colors">
+                <button onClick={() => setShowPlaylistModal({ isOpen: false, songInfo: null })} className="p-2 bg-line rounded-full text-white/65 hover:text-white transition-colors">
                   <X size={16} />
                 </button>
               </div>
@@ -3313,7 +3353,7 @@ export default function App() {
                 <img src={showPlaylistModal.songInfo?.thumbnail} alt="" className="w-12 h-12 rounded-xl object-cover" />
                 <div className="flex-1 overflow-hidden pr-2">
                   <h4 className="text-white text-sm font-semibold truncate">{showPlaylistModal.songInfo?.title}</h4>
-                  <p className="text-xs text-gray-500 truncate mt-0.5">{showPlaylistModal.songInfo?.artist}</p>
+                  <p className="text-xs text-white/65 truncate mt-0.5">{showPlaylistModal.songInfo?.artist}</p>
                 </div>
               </div>
               {createPlaylistForm}

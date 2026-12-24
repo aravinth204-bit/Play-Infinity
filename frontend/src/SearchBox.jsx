@@ -81,7 +81,7 @@ export default function SearchBox({ value, onChange, onSearch, inputClassName, c
         />
         {children}
         {shown.length > 0 && (
-          <ul id={listId} role="listbox" className="absolute left-0 right-0 top-full mt-2 z-50 py-2 rounded-2xl bg-card border border-line shadow-2xl overflow-hidden">
+          <ul id={listId} role="listbox" className="absolute left-0 right-0 top-full mt-2 z-50 py-2 rounded-2xl bg-sheet border border-line shadow-2xl overflow-hidden">
             {shown.map((text, i) => (
               <li
                 key={text}
