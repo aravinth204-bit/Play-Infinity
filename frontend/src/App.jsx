@@ -4,6 +4,7 @@ import ReactPlayer from 'react-player';
 import { Home, Music, Search, User, Play, Pause, SkipBack, SkipForward, Heart, MoreHorizontal, MoreVertical, ArrowLeft, Shuffle, Repeat, Upload, List, Headphones, Book, Download, Clock, Settings, LogOut, Bell, ChevronRight, ChevronUp, ChevronDown, Plus, X, FolderPlus, Mic2, Share2, Wifi, WifiOff, History, Gauge, CheckCircle2, Camera, Instagram, Flame, Award, BarChart2, Trash2, FileText } from 'lucide-react';
 import { formatTime } from './utils';
 import { filterSongs, hasWord, isLikelySameSong, normalizeTitleKey } from './songFilters';
+import { fetchLyrics } from './lyrics';
 import { toPng } from 'html-to-image';
 
 const AnimatedHeart = ({ isFavorite, onClick, className = '', size = 16 }) => {
@@ -107,6 +108,8 @@ const cleanTitle = (title = '') => {
   return title.replace(/\s*\[[^\]]*\]|\([^)]*\)\s*/g, '').replace(/official|video|audio|lyric|lyrics/gi, '').trim();
 };
 
+const isAnirudhSong = (song) => hasWord(`${song.title} ${song.artist}`, 'anirudh');
+
 // Throws on any failure, so callers never mistake an error for "no songs"
 const searchSongs = async (query) => {
   const res = await fetch(`https://play-infinity.vercel.app/api/search?q=${encodeURIComponent(query)}`);
@@ -146,6 +149,7 @@ export default function App() {
   const sessionPlayedIds = useRef(new Set());
   const playedTitlesRef = useRef([]);
   const searchIdRef = useRef(0);
+  const openDirectorIdRef = useRef(null);
   // Stack of songs played — for the ⏮ Previous button to navigate back
   const playHistoryStack = useRef([]);
   const [trendingSongs, setTrendingSongs] = useState([]);
@@ -196,7 +200,8 @@ export default function App() {
 
   // Desktop right panel tab: 'info' | 'lyrics'
   const [desktopRightTab, setDesktopRightTab] = useState('info');
-  const [desktopLyrics, setDesktopLyrics] = useState(null);   // null = not fetched, '' = fetching, string = result
+  const [desktopLyrics, setDesktopLyrics] = useState(null); // null = not found
+  const lyricsSongIdRef = useRef(null); // song that desktopLyrics belongs to
   const [lyricsLoading, setLyricsLoading] = useState(false);
 
   // PREMIUM INTERACTIVE FEATURES (Insta Story, Swipe, Profile, Visualizer)
@@ -270,6 +275,25 @@ export default function App() {
   const [listenHistory, setListenHistory] = useState(() => {
     try { return JSON.parse(localStorage.getItem('listenHistory') || '[]'); } catch { return []; }
   });
+
+  // Lifetime play counts for the Profile page (listenHistory keeps only the last 50 songs)
+  const [playStats, setPlayStats] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('playStats'));
+      if (saved) return saved;
+    } catch { /* unreadable: start from the history below */ }
+    return { total: listenHistory.length, trending: 0, anirudh: listenHistory.filter(isAnirudhSong).length };
+  });
+
+  useEffect(() => {
+    localStorage.setItem('playStats', JSON.stringify(playStats));
+  }, [playStats]);
+
+  const countPlay = (song) => setPlayStats(s => ({
+    total: s.total + 1,
+    trending: s.trending + (trendingSongs.some(t => t.id === song.id) ? 1 : 0),
+    anirudh: s.anirudh + (isAnirudhSong(song) ? 1 : 0),
+  }));
 
   // FEATURE: Queue Persistence
   useEffect(() => {
@@ -489,6 +513,8 @@ export default function App() {
   const [directorLoading, setDirectorLoading] = useState(false);
 
   const fetchDirectorSongs = async (director) => {
+    openDirectorIdRef.current = director.id;
+    const isStillOpen = () => openDirectorIdRef.current === director.id;
     setSelectedDirector(director);
     setActiveTab('DirectorSongs');
     setDirectorLoading(true);
@@ -548,12 +574,12 @@ export default function App() {
       }
 
       if (combined.length > 0) sessionStorage.setItem(cacheKey, JSON.stringify(combined));
-      setDirectorSongs(combined);
+      if (isStillOpen()) setDirectorSongs(combined);
     } catch (err) {
       console.error('Director songs fetch error:', err);
-      showToast('Could not load songs. Please try again.', 'error');
+      if (isStillOpen()) showToast('Could not load songs. Please try again.', 'error');
     } finally {
-      setDirectorLoading(false);
+      if (isStillOpen()) setDirectorLoading(false);
     }
   };
 
@@ -1061,31 +1087,13 @@ export default function App() {
     } catch { }
   };
 
-  // Uses lyrics.ovh (free, no key needed). Returns null when there are no lyrics.
-  const fetchLyrics = async (song) => {
-    try {
-      // Clean artist & title for the API
-      const artist = (song.artist || '')
-        .replace(/ - Topic| VEVO/gi, '')
-        .replace(/[^\w\s]/g, '')
-        .trim();
-      const title = cleanTitle(song.title).replace(/[^\w\s]/g, '').trim();
-      if (!artist || !title) return null;
-
-      const res = await fetch(
-        `https://api.lyrics.ovh/v1/${encodeURIComponent(artist)}/${encodeURIComponent(title)}`
-      );
-      if (!res.ok) return null;
-      const data = await res.json();
-      return data.lyrics?.trim() || null;
-    } catch {
-      return null;
-    }
-  };
-
   const fetchDesktopLyrics = async (song) => {
+    lyricsSongIdRef.current = song.id;
+    setDesktopLyrics(null);
     setLyricsLoading(true);
-    setDesktopLyrics(await fetchLyrics(song));
+    const text = await fetchLyrics(song);
+    if (lyricsSongIdRef.current !== song.id) return; // the song changed meanwhile
+    setDesktopLyrics(text);
     setLyricsLoading(false);
   };
 
@@ -1096,19 +1104,12 @@ export default function App() {
     setLyricsView(v => (v?.song.id === song.id ? { song, text } : v));
   };
 
-  // Auto-fetch lyrics when song changes and lyrics tab is active
+  // Fetch lyrics when the lyrics tab is open and the song changes
   useEffect(() => {
-    if (desktopRightTab === 'lyrics' && currentSong) {
+    if (desktopRightTab === 'lyrics' && currentSong && lyricsSongIdRef.current !== currentSong.id) {
       fetchDesktopLyrics(currentSong);
     }
-  }, [currentSong?.id, desktopRightTab]);
-
-  // Reset lyrics when song changes
-  useEffect(() => {
-    setDesktopLyrics(null);
-    setLyricsLoading(false);
-  }, [currentSong?.id]);
-
+  }, [currentSong, desktopRightTab]);
 
   const handleProgress = (state) => {
     if (resumeAtRef.current > 0) return; // keep showing the restored position until playback starts
@@ -1470,7 +1471,7 @@ export default function App() {
               <div className="grid grid-cols-2 gap-4 mb-8">
                 <div className="bg-[#1a1c2a] p-5 rounded-3xl border border-white/5">
                   <Headphones size={24} className="text-[#8cd92b] mb-3" />
-                  <p className="text-white text-3xl font-black">{listenHistory.length}</p>
+                  <p className="text-white text-3xl font-black">{playStats.total}</p>
                   <p className="text-white/40 text-[11px] font-bold uppercase tracking-wider mt-1">Total Streams</p>
                 </div>
                 <div className="bg-[#1a1c2a] p-5 rounded-3xl border border-white/5">
@@ -1484,20 +1485,21 @@ export default function App() {
 
               <h3 className="text-lg font-black text-white mb-4">Badges & Achievements 🏆</h3>
               <div className="space-y-3 mb-10">
-                <div className="flex items-center gap-4 bg-[#1a1c2a] p-4 rounded-2xl border border-[#8cd92b]/30 shadow-[0_5px_20px_rgba(140,217,43,0.1)]">
-                  <div className="w-12 h-12 rounded-xl bg-[#8cd92b]/20 flex items-center justify-center text-2xl">🔥</div>
-                  <div>
-                    <h4 className="text-white font-bold">Trending Setter</h4>
-                    <p className="text-white/50 text-xs mt-0.5">Listened to 10+ Top Chart songs.</p>
-                  </div>
-                </div>
-                <div className="flex items-center gap-4 bg-[#1a1c2a] p-4 rounded-2xl border border-white/5">
-                  <div className="w-12 h-12 rounded-xl bg-white/5 flex items-center justify-center text-2xl opacity-50">🎸</div>
-                  <div>
-                    <h4 className="text-white font-bold opacity-50">Anirudh Fanatic (Locked)</h4>
-                    <p className="text-white/50 text-xs mt-0.5">Stream Anirudh 50 times to unlock.</p>
-                  </div>
-                </div>
+                {[
+                  { emoji: '🔥', name: 'Trending Setter', count: playStats.trending, goal: 10, text: 'Play 10 songs from Trending Now.' },
+                  { emoji: '🎸', name: 'Anirudh Fanatic', count: playStats.anirudh, goal: 50, text: 'Stream Anirudh 50 times.' },
+                ].map(({ emoji, name, count, goal, text }) => {
+                  const unlocked = count >= goal;
+                  return (
+                    <div key={name} className={`flex items-center gap-4 bg-[#1a1c2a] p-4 rounded-2xl border ${unlocked ? 'border-[#8cd92b]/30 shadow-[0_5px_20px_rgba(140,217,43,0.1)]' : 'border-white/5'}`}>
+                      <div className={`w-12 h-12 rounded-xl flex items-center justify-center text-2xl ${unlocked ? 'bg-[#8cd92b]/20' : 'bg-white/5 opacity-50'}`}>{emoji}</div>
+                      <div>
+                        <h4 className={`text-white font-bold ${unlocked ? '' : 'opacity-50'}`}>{name}{unlocked ? '' : ' (Locked)'}</h4>
+                        <p className="text-white/50 text-xs mt-0.5">{text} {Math.min(count, goal)}/{goal}</p>
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             </div>
           )}
@@ -1523,6 +1525,8 @@ export default function App() {
               if (resumeAtRef.current > 0) {
                 playerRef.current?.seekTo(resumeAtRef.current, 'seconds');
                 resumeAtRef.current = 0;
+              } else {
+                countPlay(currentSong); // a song resumed after reload was already counted
               }
             }}
             onPlay={() => setIsPlaying(true)}
@@ -1552,7 +1556,7 @@ export default function App() {
         {/* Mobile Main Content Area */}
         <div
           className="flex-1 overflow-y-auto no-scrollbar overscroll-contain scroll-smooth"
-          style={{ paddingBottom: currentSong ? 'calc(9.5rem + env(safe-area-inset-bottom))' : 'calc(5.5rem + env(safe-area-inset-bottom))' }}
+          style={{ paddingBottom: currentSong ? 'calc(12rem + env(safe-area-inset-bottom))' : 'calc(8rem + env(safe-area-inset-bottom))' }}
         >
           {/* HOME VIEW */}
           {activeTab === 'Home' && (() => {
@@ -2399,6 +2403,15 @@ export default function App() {
           </div>
         )}
 
+        {/* Solid backdrop, so scrolling content does not show around the bottom menu and mini player */}
+        <div
+          className="absolute inset-x-0 bottom-0 z-30 pointer-events-none"
+          style={{
+            height: currentSong ? 'calc(11.5rem + env(safe-area-inset-bottom))' : 'calc(7.5rem + env(safe-area-inset-bottom))',
+            background: 'linear-gradient(to top, #000 calc(100% - 2.5rem), transparent)'
+          }}
+        />
+
         {/* PREMIUM MOBILE MINI PLAYER (Floating Control with sleek Glassmorphism) */}
         {currentSong && !isPlayerExpanded && (
           <div
@@ -3002,12 +3015,7 @@ export default function App() {
                   ].map(tab => (
                     <button
                       key={tab.id}
-                      onClick={() => {
-                        setDesktopRightTab(tab.id);
-                        if (tab.id === 'lyrics' && currentSong && desktopLyrics === null && !lyricsLoading) {
-                          fetchDesktopLyrics(currentSong);
-                        }
-                      }}
+                      onClick={() => setDesktopRightTab(tab.id)}
                       className={`flex items-center gap-1.5 px-4 py-2 rounded-xl text-[11px] font-black uppercase tracking-widest transition-all ${
                         desktopRightTab === tab.id
                           ? 'text-[#0f1018]'
@@ -3095,7 +3103,7 @@ export default function App() {
                           Share
                         </button>
                         <button
-                          onClick={() => { setDesktopRightTab('lyrics'); if (desktopLyrics === null && !lyricsLoading) fetchDesktopLyrics(currentSong); }}
+                          onClick={() => setDesktopRightTab('lyrics')}
                           className="flex-1 flex items-center justify-center gap-2 py-2.5 rounded-xl text-[11px] font-black uppercase tracking-wider border border-[#1e2030] text-[#6b6f80] hover:border-[#262837] hover:text-white transition-all"
                         >
                           <Mic2 size={13} />

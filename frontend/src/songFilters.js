@@ -66,10 +66,10 @@ export const normalizeTitleKey = (title = '') =>
 
 // Titles look like "Song - Movie | Actor | Composer". Only the first two parts identify the
 // song; the rest is shared by every song of the same movie.
-const songNameWords = (title) => {
-  const parts = removeBrackets(title).split(/\s[-–—]\s|[|｜•]/).map(normalizeTitleKey).filter(Boolean);
-  return new Set(parts.slice(0, 2).join(' ').split(' ').filter(Boolean));
-};
+export const songNameParts = (title) =>
+  removeBrackets(title).split(/\s[-–—]\s|[|｜•]/).map(normalizeTitleKey).filter(Boolean).slice(0, 2);
+
+const songNameWords = (title) => new Set(songNameParts(title).join(' ').split(' ').filter(Boolean));
 
 // Spelling variants: "mallapur" vs "mallapuram"
 const sameWord = (a, b) =>

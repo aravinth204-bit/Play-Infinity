@@ -1,4 +1,4 @@
-const CACHE_NAME = 'play-infinity-m-v1';
+const CACHE_NAME = 'play-infinity-m-v2';
 const STATIC_ASSETS = [
   '/',
   '/index.html',
@@ -18,19 +18,32 @@ self.addEventListener('install', (e) => {
 
 self.addEventListener('activate', (e) => {
   console.log('[ServiceWorker] Activate');
-  e.waitUntil(clients.claim());
+  e.waitUntil(
+    caches.keys()
+      .then(names => Promise.all(names.filter(n => n !== CACHE_NAME).map(n => caches.delete(n))))
+      .then(() => clients.claim())
+  );
 });
 
+// Only the app's own files are cached. Searches, thumbnails and YouTube go straight to the network.
+// shortcut: files of old builds stay until CACHE_NAME changes, bump it if the cache gets big
 self.addEventListener('fetch', (e) => {
+  const url = new URL(e.request.url);
+  if (e.request.method !== 'GET' || url.origin !== self.location.origin || url.pathname.startsWith('/api/')) return;
+
   e.respondWith(
     fetch(e.request)
       .then(res => {
-        const clone = res.clone();
-        caches.open(CACHE_NAME).then(cache => cache.put(e.request, clone));
+        if (res.status === 200) {
+          const clone = res.clone();
+          e.waitUntil(caches.open(CACHE_NAME).then(cache => cache.put(e.request, clone)));
+        }
         return res;
       })
-      .catch(() => {
-        return caches.match(e.request).then(cached => cached || new Response("Offline", { status: 503 }));
-      })
+      .catch(async () =>
+        (await caches.match(e.request))
+        || (e.request.mode === 'navigate' && await caches.match('/'))
+        || new Response('Offline', { status: 503 })
+      )
   );
 });
