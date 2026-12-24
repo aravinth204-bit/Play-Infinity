@@ -38,36 +38,6 @@ export default defineConfig({
             res.end(JSON.stringify({ error: e.message }));
           }
         });
-
-        server.middlewares.use('/api/stream', async (req, res) => {
-          const url = new URL(req.url, 'http://localhost');
-          const videoId = url.searchParams.get('videoId');
-          if (!videoId) {
-            res.statusCode = 400;
-            res.end(JSON.stringify({ error: 'Missing videoId' }));
-            return;
-          }
-
-          try {
-            const ytdl = await import('@distube/ytdl-core');
-            const info = await ytdl.default.getInfo(videoId);
-            const format = ytdl.default.chooseFormat(info.formats, { quality: 'highestaudio' });
-
-            if (format && format.url) {
-              res.setHeader('Access-Control-Allow-Origin', '*');
-              res.statusCode = 302;
-              res.setHeader('Location', format.url);
-              res.end();
-            } else {
-              res.statusCode = 404;
-              res.end(JSON.stringify({ error: 'No audio format found' }));
-            }
-          } catch (error) {
-            console.error('YTDL Stream Fetch Error:', error.message);
-            res.statusCode = 500;
-            res.end(JSON.stringify({ error: 'Failed to fetch audio stream' }));
-          }
-        });
       }
     }
   ],

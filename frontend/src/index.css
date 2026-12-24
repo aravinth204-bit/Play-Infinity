@@ -163,3 +163,13 @@
 .animate-pulse-slow {
   animation: pulse-slow 3s ease-in-out infinite;
 }
+
+@keyframes eq {
+  0%, 100% { transform: scaleY(0.15); }
+  50% { transform: scaleY(0.9); }
+}
+
+.eq-bar {
+  transform-origin: bottom;
+  animation: eq 900ms ease-in-out infinite;
+}

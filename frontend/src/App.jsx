@@ -56,22 +56,24 @@ const SkeletonRow = () => (
   </div>
 );
 
-// Global audio element for background play
-const backgroundAudio = typeof window !== 'undefined' ? new Audio() : null;
-if (backgroundAudio) {
-  backgroundAudio.id = "play-infinity-core-audio";
-  backgroundAudio.style.display = 'none';
-  backgroundAudio.setAttribute('playsinline', 'true');
-  backgroundAudio.setAttribute('preload', 'auto');
-  backgroundAudio.crossOrigin = "anonymous"; // CRITICAL for Equalizer analysis
-  backgroundAudio.volume = 1;
-  backgroundAudio.muted = false;
-  if (document.body) {
-    document.body.appendChild(backgroundAudio);
-  } else {
-    document.addEventListener('DOMContentLoaded', () => document.body.appendChild(backgroundAudio));
-  }
-}
+// Decorative bars: YouTube playback gives no audio data to analyse, so this is pure CSS
+const Equalizer = ({ bars, playing, color, className, barClassName }) => (
+  <div className={className}>
+    {Array.from({ length: bars }).map((_, i) => (
+      <div
+        key={i}
+        className={`eq-bar flex-1 h-full rounded-full ${barClassName}`}
+        style={{
+          backgroundColor: color,
+          opacity: playing ? 1 : 0.3,
+          animationDuration: `${700 + (i * 137) % 500}ms`,
+          animationDelay: `-${(i * 211) % 900}ms`,
+          animationPlayState: playing ? 'running' : 'paused'
+        }}
+      />
+    ))}
+  </div>
+);
 
 const DesktopSongRow = React.memo(function DesktopSongRow({
   song,
@@ -115,7 +117,7 @@ const GENRE_CHIPS = [
 export default function App() {
 
   const [currentSong, setCurrentSong] = useState(null);
-  const [useIframeFallback, setUseIframeFallback] = useState(false);
+  const [isRepeat, setIsRepeat] = useState(false);
   const [songs, setSongs] = useState([]);
   const [isPlaying, setIsPlaying] = useState(false);
   const [progress, setProgress] = useState(0);
@@ -126,7 +128,12 @@ export default function App() {
   const [queue, setQueue] = useState([]);
   const [isFetchingQueue, setIsFetchingQueue] = useState(false);
   const playerRef = useRef(null);
-  const currentSongIdRef = useRef(null);
+  // Position to jump to once a restored song starts (0 = nothing to restore)
+  const resumeAtRef = useRef(0);
+  // User or player asked for the next song while the queue was still loading
+  const pendingNextRef = useRef(false);
+  const playErrorCountRef = useRef(0);
+  const loadFailedRef = useRef(false);
   const sessionPlayedIds = useRef(new Set());
   const playedTitleTokenSetsRef = useRef([]);
   // Stack of songs played — for the ⏮ Previous button to navigate back
@@ -175,7 +182,7 @@ export default function App() {
   const [sleepTimer, setSleepTimer] = useState(null);
   const [sleepMinutesLeft, setSleepMinutesLeft] = useState(0);
   const [showSleepModal, setShowSleepModal] = useState(false);
-  const [isLyricsVisible, setIsLyricsVisible] = useState(false);
+  const [lyricsView, setLyricsView] = useState(null); // { song, text } — text: undefined = loading, null = not found
   const sleepTimerRef = useRef(null);
 
   // Desktop right panel tab: 'info' | 'lyrics'
@@ -185,7 +192,7 @@ export default function App() {
 
   // PREMIUM INTERACTIVE FEATURES (Insta Story, Swipe, Profile, Visualizer)
   const [visualizerMode, setVisualizerMode] = useState(0); // 0=Equalizer, 1=Halo Only, 2=Off
-  const [showShareCard, setShowShareCard] = useState(false);
+  const [shareCardSong, setShareCardSong] = useState(null);
   const shareCardRef = useRef(null);
   const favoriteIds = useMemo(() => new Set(favorites.map(s => s.id)), [favorites]);
   const fallbackSongs = useMemo(() => {
@@ -223,7 +230,7 @@ export default function App() {
     try {
       const dataUrl = await toPng(shareCardRef.current, { quality: 1.0, pixelRatio: 3, skipFonts: false });
       const link = document.createElement('a');
-      link.download = `ISAI_Story_${currentSong?.title?.slice(0, 15) || 'Track'}.png`;
+      link.download = `ISAI_Story_${shareCardSong?.title?.slice(0, 15) || 'Track'}.png`;
       link.href = dataUrl;
       link.click();
     } catch (err) {
@@ -233,11 +240,6 @@ export default function App() {
 
   // FEATURE: Dynamic UI & Audio Visualizer
   const [dominantColor, setDominantColor] = useState('#8cd92b');
-  const [audioData, setAudioData] = useState(new Uint8Array(32).fill(0));
-  const analyserRef = useRef(null);
-  const audioCtxRef = useRef(null);
-  const sourceRef = useRef(null);
-  const isPlayingRef = useRef(false);
 
   // FEATURE: Toast Notifications
   const [toasts, setToasts] = useState([]);
@@ -270,7 +272,10 @@ export default function App() {
       // Don't auto-play saved song — just restore it silently
       if (savedSong) {
         setCurrentSong(savedSong);
-        if (savedProg > 0) setProgress(savedProg);
+        if (savedProg > 0) {
+          setProgress(savedProg);
+          resumeAtRef.current = savedProg;
+        }
       }
     } catch { }
   }, []);
@@ -642,7 +647,8 @@ export default function App() {
             bestB = Math.min(255, Math.round(bestB * boost));
           }
 
-          resolve(`rgb(${bestR}, ${bestG}, ${bestB})`);
+          // Hex, because callers append an alpha suffix like `${dominantColor}33`
+          resolve('#' + [bestR, bestG, bestB].map(v => v.toString(16).padStart(2, '0')).join(''));
         } catch {
           resolve('#8cd92b');
         }
@@ -758,40 +764,6 @@ export default function App() {
   useEffect(() => {
     if (currentSong) localStorage.setItem('savedCurrentSong', JSON.stringify(currentSong));
   }, [currentSong]);
-
-  // Visualization Loop
-  useEffect(() => {
-    let animationFrame;
-    const update = () => {
-      if (isPlaying && analyserRef.current) {
-        const binCount = analyserRef.current.frequencyBinCount || 32;
-        const dataArray = new Uint8Array(binCount);
-        analyserRef.current.getByteFrequencyData(dataArray);
-
-        const sum = dataArray.reduce((acc, val) => acc + val, 0);
-        if (sum < 10) {
-          // Rhythmic fallback for CORS scenarios
-          const mock = new Uint8Array(32).map((_, i) => {
-            const pulse = Math.sin(Date.now() / 150 + i * 0.5) * 20;
-            const wave = Math.sin(Date.now() / 1000 + i * 0.2) * 10;
-            return 80 + pulse + wave + Math.random() * 15;
-          });
-          setAudioData(mock);
-        } else {
-          setAudioData(dataArray);
-        }
-      } else {
-        // Subtle resting pulse when paused or no analyser
-        const restingMode = new Uint8Array(32).map((_, i) => {
-          return 25 + Math.sin(Date.now() / 1000 + i * 0.3) * 8;
-        });
-        setAudioData(restingMode);
-      }
-      animationFrame = requestAnimationFrame(update);
-    };
-    update();
-    return () => cancelAnimationFrame(animationFrame);
-  }, [isPlaying]);
 
   useEffect(() => {
     localStorage.setItem('musicHistory', JSON.stringify(searchHistory));
@@ -935,6 +907,7 @@ export default function App() {
     if (e && e.preventDefault) e.preventDefault();
     const q = overrideQuery || searchQuery;
     if (!q.trim()) return;
+    setActiveTab('Search');
     setLoading(true);
     try {
       const apiEndpoint = `https://play-infinity.vercel.app/api/search`;
@@ -1157,117 +1130,30 @@ export default function App() {
   };
 
 
-
-
-  const streamEndpointBase = typeof window !== 'undefined'
-    ? `${window.location.origin}/api/stream`
-    : '/api/stream';
-
-  // List of public Piped instances as backbridge for background play
-  const pipedInstances = [
-    'https://pipedapi.kavin.rocks',
-    'https://api.piped.victr.me',
-    'https://piped-api.lunar.icu',
-    'https://pipedapi.metafates.me',
-    'https://api-piped.mha.fi',
-    'https://pipedapi.drgns.space',
-    'https://pipedapi.synced.cloud'
-  ];
-
-  const fetchPipedStream = async (videoId) => {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 5000); // 5s timeout
-
-    const fetchInstance = async (instance) => {
-      const response = await fetch(`${instance}/streams/${videoId}`, { signal: controller.signal });
-      if (!response.ok) throw new Error('Fail');
-      const data = await response.json();
-      const audioStreams = data.audioStreams || [];
-      const bestAudio = audioStreams
-        .filter(s => s.mimeType.includes('audio/mp4'))
-        .sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0))[0] || audioStreams[0];
-      if (bestAudio?.url) return bestAudio.url;
-      throw new Error('No audio');
-    };
-
-    try {
-      const result = await Promise.any(pipedInstances.map(instance => fetchInstance(instance)));
-      clearTimeout(timeoutId);
-      return result;
-    } catch (e) {
-      console.warn("All Piped instances failed or timed out", e);
-      clearTimeout(timeoutId);
-      return null;
-    }
+  const seekTo = (seconds) => {
+    setProgress(seconds);
+    if (resumeAtRef.current > 0) resumeAtRef.current = seconds; // not started yet: applied in onStart
+    else playerRef.current?.seekTo(seconds, 'seconds');
   };
-  const playSong = useCallback(async (song, fromQueue = false) => {
+
+  const playSong = useCallback(async (song, fromQueue = false, skipHistory = false) => {
     // Extract color for dynamic background
     getColorFromImage(song.thumbnail).then(color => setDominantColor(color));
 
-    // Audio Visualization Setup
-    try {
-      if (!audioCtxRef.current) {
-        audioCtxRef.current = new (window.AudioContext || window.webkitAudioContext)();
-        audioCtxRef.current.onstatechange = () => {
-          if (audioCtxRef.current?.state === 'suspended' && isPlayingRef.current) {
-            audioCtxRef.current.resume();
-          }
-        };
-        analyserRef.current = audioCtxRef.current.createAnalyser();
-        analyserRef.current.fftSize = 64;
-        analyserRef.current.smoothingTimeConstant = 0.8;
-      }
-
-      if (backgroundAudio && !sourceRef.current && audioCtxRef.current) {
-        try {
-          sourceRef.current = audioCtxRef.current.createMediaElementSource(backgroundAudio);
-          sourceRef.current.connect(analyserRef.current);
-          analyserRef.current.connect(audioCtxRef.current.destination);
-        } catch (e) {
-          console.warn("Source connection handled:", e);
-        }
-      }
-      if (audioCtxRef.current.state === 'suspended') {
-        audioCtxRef.current.resume();
-      }
-    } catch (err) {
-      console.warn("Audio visualization setup failed:", err);
-    }
-
-    if (backgroundAudio) {
-      backgroundAudio.pause();
-      backgroundAudio.currentTime = 0;
-            // Play silent audio first to establish audio session on mobile
-      if (silentAudioRef.current) silentAudioRef.current.play().catch(() => {});
-      // CRITICAL: Set source and play immediately to ensure background play permission
-      const proxyUrl = `${streamEndpointBase}?videoId=${song.id}`;
-      backgroundAudio.src = proxyUrl;
-      backgroundAudio.play().catch(e => {
-        console.warn("Background play start failed:", e);
-        if (document.hidden) {
-          setIsPlaying(false);
-          isPlayingRef.current = false;
-          if ('mediaSession' in navigator) {
-            navigator.mediaSession.playbackState = 'paused';
-          }
-        }
-      });
-    }
-
-    streamRetryCountRef.current = 0;
-    currentSongIdRef.current = song.id;
+    pendingNextRef.current = false;
+    loadFailedRef.current = false;
+    resumeAtRef.current = 0;
+    // Same song again: the player URL does not change, so restart it by hand
+    if (song.id === currentSong?.id) playerRef.current?.seekTo(0, 'seconds');
     setProgress(0);
-    // Sync playback state immediately so lock screen shows correct state
-    if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'playing';
     setCurrentSong(song);
     setIsPlaying(true);
     setIsPlayerExpanded(true);
-    setUseIframeFallback(false);
     sessionPlayedIds.current.add(song.id);
     addPlayedTitleTokens(song.title);
 
     // Push current song to history stack BEFORE switching (so ⏮ can go back)
-    if (currentSong && (!playHistoryStack.current.length || playHistoryStack.current[playHistoryStack.current.length - 1]?.id !== currentSong.id)) {
+    if (!skipHistory && currentSong && currentSong.id !== song.id && (!playHistoryStack.current.length || playHistoryStack.current[playHistoryStack.current.length - 1]?.id !== currentSong.id)) {
       playHistoryStack.current.push(currentSong);
       // Keep stack size reasonable
       if (playHistoryStack.current.length > 50) playHistoryStack.current.shift();
@@ -1294,31 +1180,10 @@ export default function App() {
         fetchQueue(song);
       }
     }
-
-    fetchPipedStream(song.id).then(directUrl => {
-      if (directUrl && currentSongIdRef.current === song.id) {
-        pipedFallbackUrlRef.current = directUrl;
-      }
-    }).catch(() => {
-      if (currentSongIdRef.current === song.id) {
-        pipedFallbackUrlRef.current = null;
-      }
-    });
-  }, [currentSong, queue, isFetchingQueue, fallbackSongs, streamEndpointBase]);
+  }, [currentSong, queue, isFetchingQueue, fallbackSongs]);
 
   const togglePlay = () => {
-    if (!currentSong || !backgroundAudio) return;
-    if (isPlaying) {
-      backgroundAudio.pause();
-      if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused';
-      setIsPlaying(false);
-    } else {
-      backgroundAudio.play().catch((err) => {
-        console.warn('togglePlay backgroundAudio.play failed:', err);
-      });
-      if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'playing';
-      setIsPlaying(true);
-    }
+    if (currentSong) setIsPlaying(p => !p);
   };
 
   // FEATURE: Share Song
@@ -1339,12 +1204,8 @@ export default function App() {
     } catch { }
   };
 
-  // ── Desktop Lyrics Fetch ────────────────────────────────────────────────────
-  // Uses lyrics.ovh (free, no key needed). Falls back to a friendly message.
-  const fetchDesktopLyrics = useCallback(async (song) => {
-    if (!song) return;
-    setLyricsLoading(true);
-    setDesktopLyrics('');
+  // Uses lyrics.ovh (free, no key needed). Returns null when there are no lyrics.
+  const fetchLyrics = async (song) => {
     try {
       // Clean artist & title for the API
       const artist = (song.artist || '')
@@ -1352,25 +1213,31 @@ export default function App() {
         .replace(/[^\w\s]/g, '')
         .trim();
       const title = cleanTitle(song.title).replace(/[^\w\s]/g, '').trim();
-
-      if (!artist || !title) throw new Error('missing fields');
+      if (!artist || !title) return null;
 
       const res = await fetch(
         `https://api.lyrics.ovh/v1/${encodeURIComponent(artist)}/${encodeURIComponent(title)}`
       );
-      if (!res.ok) throw new Error('not found');
+      if (!res.ok) return null;
       const data = await res.json();
-      if (data.lyrics) {
-        setDesktopLyrics(data.lyrics.trim());
-      } else {
-        throw new Error('empty');
-      }
+      return data.lyrics?.trim() || null;
     } catch {
-      setDesktopLyrics(null); // null = not available
-    } finally {
-      setLyricsLoading(false);
+      return null;
     }
-  }, []);
+  };
+
+  const fetchDesktopLyrics = async (song) => {
+    setLyricsLoading(true);
+    setDesktopLyrics(await fetchLyrics(song));
+    setLyricsLoading(false);
+  };
+
+  const openLyrics = async (song) => {
+    setLyricsView({ song, text: undefined });
+    const text = await fetchLyrics(song);
+    // Ignore the answer if the user closed the view or opened another song meanwhile
+    setLyricsView(v => (v?.song.id === song.id ? { song, text } : v));
+  };
 
   // Auto-fetch lyrics when song changes and lyrics tab is active
   useEffect(() => {
@@ -1387,32 +1254,21 @@ export default function App() {
 
 
   const handleProgress = (state) => {
+    if (resumeAtRef.current > 0) return; // keep showing the restored position until playback starts
     setProgress(state.playedSeconds);
   };
 
-  const handleDuration = (val) => {
-    setDuration(val);
-  };
+  const handleSeek = (e) => seekTo(parseFloat(e.target.value));
 
-  const handleSeek = (e) => {
-    const value = parseFloat(e.target.value);
-    setProgress(value);
-    if (backgroundAudio && !useIframeFallback) {
-      backgroundAudio.currentTime = value;
-    }
-    if (playerRef.current && useIframeFallback) {
-      playerRef.current.seekTo(value, "seconds");
-    }
-  };
-
-  const playNext = useCallback(() => {
+  // force: called by the player (song ended / failed), so the double-tap guard must not swallow it
+  const playNext = useCallback((force) => {
     const now = Date.now();
-    if (now - lastSkipTimeRef.current < 2500) return; // Prevent rapid skips (debounce)
+    if (force !== true && now - lastSkipTimeRef.current < 600) return; // Prevent accidental double taps
     lastSkipTimeRef.current = now;
     if (queue.length > 0) {
       playSong(queue[0], true);
     } else if (isFetchingQueue) {
-      lastSkipTimeRef.current = 0; // Reset so next valid skip works
+      pendingNextRef.current = true; // plays as soon as the queue arrives
       return;
     } else if (fallbackSongs.length > 0) {
       const idx = fallbackSongs.findIndex(s => s.id === currentSong?.id);
@@ -1438,7 +1294,7 @@ export default function App() {
         const prev = playHistoryStack.current.pop();
         // Push current song to front of queue so ▶ Next can come back
         setQueue(q => [currentSong, ...q.filter(s => s.id !== currentSong?.id)].slice(0, 60));
-        playSong(prev, true); // fromQueue=true so it doesn't clear the queue
+        playSong(prev, true, true); // keep the queue, and don't push the current song back to history
         return;
       }
     }
@@ -1449,118 +1305,69 @@ export default function App() {
   }, [currentSong, songs, trendingSongs, playSong]);
 
 
-  const pipedFallbackUrlRef = useRef(null);
-  const currentStreamUrl = currentSong ? `${streamEndpointBase}?videoId=${currentSong.id}` : '';
+  useEffect(() => {
+    if (pendingNextRef.current && (queue.length > 0 || !isFetchingQueue)) playNext(true);
+  }, [queue, isFetchingQueue, playNext]);
 
-  // Mobile Background Playback & MediaSession API Logic
-  const silentAudioRef = useRef(null);
+  useEffect(() => {
+    if (isPlaying && loadFailedRef.current) playNext(true);
+  }, [isPlaying, playNext]);
+
+  const handlePlayerError = (e) => {
+    console.error('Player error:', e);
+    if (!isPlaying) {
+      loadFailedRef.current = true; // restored song is unplayable: skip it only once the user presses play
+      return;
+    }
+    playErrorCountRef.current += 1;
+    // Some videos block embedding: skip those, but stop if nothing plays (e.g. offline)
+    if (playErrorCountRef.current > 5) {
+      playErrorCountRef.current = 0;
+      setIsPlaying(false);
+      showToast('Unable to play songs right now', 'error');
+      return;
+    }
+    playNext(true);
+  };
+
+  const shuffleQueue = () => {
+    if (queue.length < 2) return;
+    setQueue(q => [...q].sort(() => 0.5 - Math.random()));
+    showToast('Queue shuffled 🔀', 'info');
+  };
+
+  const toggleRepeat = () => {
+    setIsRepeat(!isRepeat);
+    showToast(isRepeat ? 'Repeat off' : 'Repeating this song 🔁', 'info');
+  };
+
+  const lastSkipTimeRef = useRef(0);
   const playNextRef = useRef(playNext);
   const playPrevRef = useRef(playPrev);
-  const lastSkipTimeRef = useRef(0);
-  const streamRetryCountRef = useRef(0);
-
   playNextRef.current = playNext;
   playPrevRef.current = playPrev;
 
-  // Register MediaSession handlers — play/pause/next/prev/seek all wired
+  // Media keys / notification controls
   useEffect(() => {
     if (!('mediaSession' in navigator)) return;
-    const register = (action, handler) => {
-      try { navigator.mediaSession.setActionHandler(action, handler); } catch {}
+    const seekBy = (delta) => {
+      const player = playerRef.current;
+      if (player) player.seekTo(Math.max((player.getCurrentTime() || 0) + delta, 0), 'seconds');
     };
-
-    // PLAY: resume AudioContext + both audio elements atomically
-    const resumeAndPlay = () => {
-      if (backgroundAudio) {
-        // If audio has an error or is uninitialized, refresh with currentStreamUrl
-        const hasError = backgroundAudio.error || backgroundAudio.networkState === 3;
-        if ((!backgroundAudio.src || hasError) && currentStreamUrl) {
-          backgroundAudio.src = currentStreamUrl;
-          backgroundAudio.load();
-        }
-        backgroundAudio.play().catch((err) => {
-          console.warn("resumeAndPlay backgroundAudio.play failed:", err);
-        });
-      }
+    const handlers = {
+      play: () => setIsPlaying(true),
+      pause: () => setIsPlaying(false),
+      stop: () => setIsPlaying(false),
+      previoustrack: () => playPrevRef.current(),
+      nexttrack: () => playNextRef.current(),
+      seekbackward: (d) => seekBy(-(d.seekOffset || 10)),
+      seekforward: (d) => seekBy(d.seekOffset || 10),
+      seekto: (d) => playerRef.current?.seekTo(d.seekTime, 'seconds'),
     };
-    register('play', () => {
-      // Force disable iframe fallback because lock screen requires native playback
-      setUseIframeFallback(false);
-      
-      // Resume suspended AudioContext first (iOS requirement)
-      if (audioCtxRef.current?.state === 'suspended') {
-        audioCtxRef.current.resume().then(resumeAndPlay).catch(resumeAndPlay);
-      } else {
-        resumeAndPlay();
-      }
-      // Keep silent audio alive so browser session stays active
-      if (silentAudioRef.current && silentAudioRef.current.paused) {
-        silentAudioRef.current.play().catch(() => {});
-      }
-      isPlayingRef.current = true; // sync update BEFORE React re-render
-      navigator.mediaSession.playbackState = 'playing';
-      setIsPlaying(true); // async React update for UI
-    });
-
-    register('pause', () => {
-      isPlayingRef.current = false; // ← sync update FIRST — stops watchdog from restarting audio
-      navigator.mediaSession.playbackState = 'paused';
-      if (backgroundAudio) backgroundAudio.pause();
-      
-      // Keep silent audio looping on iOS (to keep session active) but pause it on Android
-      const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-      if (silentAudioRef.current) {
-        if (isIOS) {
-          if (silentAudioRef.current.paused) {
-            silentAudioRef.current.play().catch(() => {});
-          }
-        } else {
-          silentAudioRef.current.pause();
-        }
-      }
-      
-      setIsPlaying(false); // async React update (ref already correct above)
-    });
-
-    // NEXT / PREV — shown as buttons on lock screen
-    register('previoustrack', () => {
-      isPlayingRef.current = true;
-      if (playPrevRef.current) playPrevRef.current();
-      navigator.mediaSession.playbackState = 'playing';
-    });
-    register('nexttrack', () => {
-      isPlayingRef.current = true;
-      if (playNextRef.current) playNextRef.current();
-      navigator.mediaSession.playbackState = 'playing';
-    });
-
-    register('seekbackward', (details) => {
-      const skipTime = details.seekOffset || 10;
-      const newPos = Math.max(backgroundAudio ? backgroundAudio.currentTime - skipTime : 0, 0);
-      if (backgroundAudio) backgroundAudio.currentTime = newPos;
-      if (playerRef.current) playerRef.current.seekTo(newPos, 'seconds');
-      setProgress(newPos);
-    });
-    register('seekforward', (details) => {
-      const skipTime = details.seekOffset || 10;
-      const newPos = Math.min(backgroundAudio ? backgroundAudio.currentTime + skipTime : 0, duration || 999);
-      if (backgroundAudio) backgroundAudio.currentTime = newPos;
-      if (playerRef.current) playerRef.current.seekTo(newPos, 'seconds');
-      setProgress(newPos);
-    });
-    register('seekto', (details) => {
-      if (playerRef.current) playerRef.current.seekTo(details.seekTime, 'seconds');
-      if (backgroundAudio) backgroundAudio.currentTime = details.seekTime;
-      setProgress(details.seekTime);
-    });
-    register('stop', () => {
-      isPlayingRef.current = false;
-      if (backgroundAudio) backgroundAudio.pause();
-      if (silentAudioRef.current) silentAudioRef.current.pause();
-      navigator.mediaSession.playbackState = 'none';
-      setIsPlaying(false);
-    });
-  }, [currentSong?.id]);
+    for (const [action, handler] of Object.entries(handlers)) {
+      try { navigator.mediaSession.setActionHandler(action, handler); } catch { /* action not supported here */ }
+    }
+  }, []);
 
   // Update MediaSession metadata when song changes (lock screen title + artwork + next/prev)
   useEffect(() => {
@@ -1582,160 +1389,23 @@ export default function App() {
         { src: hiRes,    sizes: '512x512', type: 'image/jpeg' },
       ]
     });
-    // Explicitly re-register next/prev handlers so they always appear
-    const register = (action, handler) => {
-      try { navigator.mediaSession.setActionHandler(action, handler); } catch {}
-    };
-    register('previoustrack', () => { if (playPrevRef.current) playPrevRef.current(); });
-    register('nexttrack',     () => { if (playNextRef.current) playNextRef.current(); });
   }, [currentSong]);
 
   useEffect(() => {
-    isPlayingRef.current = isPlaying;
-    if ('mediaSession' in navigator) {
-      navigator.mediaSession.playbackState = isPlaying ? 'playing' : 'paused';
-    }
-    // Update native audio directly to bypass React cycle in background
-    if (backgroundAudio) {
-      if (isPlaying && !useIframeFallback) {
-        if (audioCtxRef.current?.state === 'suspended') audioCtxRef.current.resume();
-        // silentAudio keeps looping always — holds OS audio session open
-        if (silentAudioRef.current && silentAudioRef.current.paused) {
-          silentAudioRef.current.play().catch(() => {});
-        }
-        backgroundAudio.play().catch(err => {
-          console.warn("isPlaying effect backgroundAudio.play failed:", err);
-          if (document.hidden) {
-            setIsPlaying(false);
-            isPlayingRef.current = false;
-            if ('mediaSession' in navigator) {
-              navigator.mediaSession.playbackState = 'paused';
-            }
-          }
-        });
-      } else {
-        backgroundAudio.pause();
-        // Keep silent audio looping on iOS (to keep session active) but pause it on Android
-        const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-        if (silentAudioRef.current) {
-          if (isIOS) {
-            if (silentAudioRef.current.paused) {
-              silentAudioRef.current.play().catch(() => {});
-            }
-          } else {
-            silentAudioRef.current.pause();
-          }
-        }
-      }
-    }
-  }, [isPlaying, useIframeFallback]);
+    if ('mediaSession' in navigator) navigator.mediaSession.playbackState = isPlaying ? 'playing' : 'paused';
+  }, [isPlaying]);
 
-  // Audio Context Unlock for Mobile — fires on first user touch
-  useEffect(() => {
-    const unlock = () => {
-      // Start silentAudio and KEEP it playing (do not pause)
-      // This holds the browser audio session open permanently
-      if (silentAudioRef.current && silentAudioRef.current.paused) {
-        silentAudioRef.current.play().catch(() => {});
-      }
-      // Prime backgroundAudio (play+pause to unblock it, it will actually play when song loads)
-      if (backgroundAudio && backgroundAudio.paused && !backgroundAudio.src) {
-        backgroundAudio.play().then(() => {
-          backgroundAudio.pause();
-        }).catch(() => {});
-      }
-      window.removeEventListener('click', unlock);
-      window.removeEventListener('touchstart', unlock);
-    };
-    window.addEventListener('click', unlock);
-    window.addEventListener('touchstart', unlock, { passive: true });
-    return () => {
-      window.removeEventListener('click', unlock);
-      window.removeEventListener('touchstart', unlock);
-    };
-  }, []);
-
-  // ── Lock screen / Background keep-alive ─────────────────────────────────────
-  // Strategy:
-  //  1. Silent audio loops non-stop → keeps browser audio session alive on iOS/Android
-  //  2. visibilitychange: when screen locks (hidden) actively maintain audio;
-  //     when screen unlocks (visible) and isPlaying, resume backgroundAudio
-  //  3. A 3s watchdog interval re-checks and re-plays if audio silently stopped
-  useEffect(() => {
-    const handleVisibility = () => {
-      if (document.hidden) {
-        // Screen locked / app backgrounded:
-        // Resume AudioContext if suspended — prevents OS from closing the session
-        if (audioCtxRef.current?.state === 'suspended') {
-          audioCtxRef.current.resume().catch(() => {});
-        }
-        // Keep silent audio playing so OS doesn't suspend audio session
-        const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-        if (silentAudioRef.current && silentAudioRef.current.paused) {
-          if (isPlayingRef.current || isIOS) {
-            silentAudioRef.current.play().catch(() => {});
-          }
-        }
-        // Proactively restart backgroundAudio if it stopped on lock
-        if (isPlayingRef.current && backgroundAudio && backgroundAudio.paused && !backgroundAudio.ended) {
-          if (backgroundAudio.src) backgroundAudio.play().catch(() => {});
-        }
-      } else {
-        // Screen unlocked / app foregrounded:
-        if (isPlayingRef.current) {
-          if (audioCtxRef.current?.state === 'suspended') {
-            audioCtxRef.current.resume().catch(() => {});
-          }
-          if (silentAudioRef.current && silentAudioRef.current.paused) {
-            silentAudioRef.current.play().catch(() => {});
-          }
-          if (backgroundAudio && backgroundAudio.paused) {
-            backgroundAudio.play().catch(() => {});
-          }
-          if ('mediaSession' in navigator) {
-            navigator.mediaSession.playbackState = 'playing';
-          }
-        }
-      }
-    };
-    document.addEventListener('visibilitychange', handleVisibility);
-
-    // Watchdog: every 3s, if we SHOULD be playing but audio stopped, restart it
-    const watchdog = setInterval(() => {
-      if (isPlayingRef.current && backgroundAudio) {
-        // Resume AudioContext if suspended
-        if (audioCtxRef.current?.state === 'suspended') {
-          audioCtxRef.current.resume().catch(() => {});
-        }
-        // Restart backgroundAudio if paused (not ended)
-        if (backgroundAudio.paused && !backgroundAudio.ended) {
-          if (backgroundAudio.src) {
-            backgroundAudio.play().catch(() => {});
-          }
-        }
-      }
-      // Keep silent keepalive looping no matter what
-      if (silentAudioRef.current && silentAudioRef.current.paused && isPlayingRef.current) {
-        silentAudioRef.current.play().catch(() => {});
-      }
-    }, 3000);
-
-    return () => {
-      document.removeEventListener('visibilitychange', handleVisibility);
-      clearInterval(watchdog);
-    };
-  }, []);
 
   useEffect(() => {
     if (!('mediaSession' in navigator) || !navigator.mediaSession.setPositionState || !currentSong || !duration) return;
     try {
       navigator.mediaSession.setPositionState({
         duration,
-        playbackRate: 1,
+        playbackRate: playbackSpeed,
         position: Math.min(progress, duration)
       });
     } catch { }
-  }, [progress, duration, currentSong]);
+  }, [progress, duration, currentSong, playbackSpeed]);
 
   const displaySongs = fallbackSongs;
   const hasActiveSearchResults = searchQuery.trim().length > 0 && songs.length > 0;
@@ -1749,257 +1419,242 @@ export default function App() {
       if (e.code === 'Space') { e.preventDefault(); if (currentSong) setIsPlaying(p => !p); }
       if (e.code === 'ArrowRight') {
         e.preventDefault();
-        const np = Math.min(progress + 10, duration);
-        setProgress(np);
-        if (backgroundAudio && !useIframeFallback) backgroundAudio.currentTime = np;
-        if (playerRef.current && useIframeFallback) playerRef.current.seekTo(np, 'seconds');
+        seekTo(Math.min(progress + 10, duration));
       }
       if (e.code === 'ArrowLeft') {
         e.preventDefault();
-        const np = Math.max(progress - 10, 0);
-        setProgress(np);
-        if (backgroundAudio && !useIframeFallback) backgroundAudio.currentTime = np;
-        if (playerRef.current && useIframeFallback) playerRef.current.seekTo(np, 'seconds');
+        seekTo(Math.max(progress - 10, 0));
       }
       if (e.code === 'KeyN') { e.preventDefault(); playNext(); }
       if (e.code === 'KeyB') { e.preventDefault(); playPrev(); }
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [currentSong, progress, duration, useIframeFallback]);
+  }, [currentSong, progress, duration, playNext, playPrev]);
 
   // FEATURE: Swipe gestures on Now Playing
   const swipeTouchStartX = useRef(null);
   const swipeTouchStartY = useRef(null);
 
-  // backgroundAudio setup and event handlers
-  useEffect(() => {
-    if (backgroundAudio) {
-      backgroundAudio.onplay = () => {
-        if (useIframeFallback) return;
-        isPlayingRef.current = true;
-        setIsPlaying(true);
-        if ('mediaSession' in navigator) {
-          navigator.mediaSession.playbackState = 'playing';
-        }
-      };
-      
-      backgroundAudio.onpause = () => {
-        if (useIframeFallback) return;
-        isPlayingRef.current = false;
-        setIsPlaying(false);
-        if ('mediaSession' in navigator) {
-          navigator.mediaSession.playbackState = 'paused';
-        }
-      };
+  const createPlaylistForm = (
+          <form onSubmit={(e) => { e.preventDefault(); createPlaylist(); }} className="flex gap-2 mb-4 shrink-0">
+            <input
+              type="text"
+              value={newPlaylistName}
+              onChange={(e) => setNewPlaylistName(e.target.value)}
+              placeholder="New playlist name"
+              aria-label="New playlist name"
+              className="flex-1 min-w-0 bg-[#121422] px-4 py-3 rounded-xl outline-none text-white text-sm border border-[#262837] focus:border-[#8cd92b]"
+            />
+            <button type="submit" disabled={!newPlaylistName.trim()} className="px-4 rounded-xl bg-[#8cd92b] text-black text-sm font-bold disabled:opacity-40">Create</button>
+          </form>
+  );
 
-      backgroundAudio.onended = () => {
-        const diff = Math.abs(backgroundAudio.duration - backgroundAudio.currentTime);
-        // Only skip to next song if we are close to the end (e.g., within 3 seconds) or if duration is not loaded
-        if (!backgroundAudio.duration || diff < 3) {
-          if (playNextRef.current) playNextRef.current();
-        } else {
-          console.warn("Premature ended event detected. Attempting to recover stream... diff:", diff);
-          const currentPos = backgroundAudio.currentTime;
-          if (currentStreamUrl) {
-            backgroundAudio.src = '';
-            backgroundAudio.src = currentStreamUrl;
-            backgroundAudio.load();
-            const handleMetadata = () => {
-              backgroundAudio.currentTime = currentPos;
-              if (isPlayingRef.current) {
-                backgroundAudio.play().catch((err) => {
-                  console.warn("Recovery play failed:", err);
-                });
-              }
-              backgroundAudio.removeEventListener('loadedmetadata', handleMetadata);
-            };
-            backgroundAudio.addEventListener('loadedmetadata', handleMetadata);
-          }
-        }
-      };
-      backgroundAudio.ontimeupdate = () => setProgress(backgroundAudio.currentTime);
-      backgroundAudio.onloadeddata = () => setDuration(backgroundAudio.duration);
-      backgroundAudio.onerror = (e) => {
-        const error = backgroundAudio.error;
-        console.error("Audio player error:", error);
-        
-        // Don't skip if we're not actively playing — prevents rapid cycling through stale preloaded URLs on session restore
-        if (!isPlayingRef.current) return;
-        
-        const isMobile = typeof navigator !== 'undefined' && /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
-        const currentPos = backgroundAudio.currentTime;
-        
-        // Robust auto-recovery using original API proxy to fetch a fresh URL, up to 2 times
-        if (streamRetryCountRef.current < 2) {
-          streamRetryCountRef.current += 1;
-          console.warn(`Attempting stream URL refresh recovery (attempt ${streamRetryCountRef.current})...\n`);
-          
-          if (currentStreamUrl) {
-            backgroundAudio.src = '';
-            backgroundAudio.src = currentStreamUrl;
-            backgroundAudio.load();
-            const handleMetadata = () => {
-              if (currentPos > 0) {
-                backgroundAudio.currentTime = currentPos;
-              }
-              backgroundAudio.removeEventListener('loadedmetadata', handleMetadata);
-            };
-            backgroundAudio.addEventListener('loadedmetadata', handleMetadata);
+  // Views used by both the mobile and the desktop layout
+  const sharedViews = (
+    <>
+          {/* DIRECTOR SONGS VIEW */}
+          {activeTab === 'DirectorSongs' && selectedDirector && (
+            <div className="overflow-x-hidden min-h-screen bg-[#121212] animate-fade-in animate-slide-up-premium">
+              {/* Hero Header */}
+              <div className={`relative px-5 pt-12 pb-8 overflow-hidden`} style={{ background: `linear-gradient(160deg, ${dominantColor}55 0%, #121212 100%)` }}>
+                <div className={`absolute inset-0 bg-gradient-to-br ${selectedDirector.color} opacity-20`} />
+                <button onClick={() => setActiveTab('Home')} className="relative z-10 mb-5 w-11 h-11 bg-black/20 rounded-full flex items-center justify-center hover:bg-black/40 active:scale-95 transition-all">
+                  <ArrowLeft size={18} className="text-white" />
+                </button>
+                <div className="relative z-10 flex items-center gap-4">
+                  <div className={`w-16 h-16 rounded-2xl bg-gradient-to-br ${selectedDirector.color} flex items-center justify-center text-3xl shadow-2xl`}>
+                    {selectedDirector.emoji}
+                  </div>
+                  <div>
+                    <p className="text-white/50 text-[10px] uppercase tracking-widest font-bold mb-1">✨ {selectedDirector.subtitle || 'Collection'}</p>
+                    <h1 className="text-2xl font-black text-white">{selectedDirector.name}</h1>
+                    <p className="text-white/40 text-xs mt-0.5">{directorSongs.length > 0 ? `${directorSongs.length} songs` : 'Loading...'}</p>
+                  </div>
+                </div>
+              </div>
 
-            backgroundAudio.play().catch((err) => {
-              console.warn("Stream refresh play failed:", err);
-            });
-            return;
-          }
-        }
-        
-        // Try Piped fallback URL first if available
-        if (pipedFallbackUrlRef.current && backgroundAudio.src !== pipedFallbackUrlRef.current) {
-          console.warn("Audio error. Trying Piped fallback URL...");
-          backgroundAudio.src = pipedFallbackUrlRef.current;
-          backgroundAudio.load();
-          const handleMetadata = () => {
-            if (currentPos > 0) {
-              backgroundAudio.currentTime = currentPos;
-            }
-            backgroundAudio.removeEventListener('loadedmetadata', handleMetadata);
-          };
-          backgroundAudio.addEventListener('loadedmetadata', handleMetadata);
+              {/* Song List */}
+              <div className="px-4 pb-24 space-y-1 mt-2">
+                {directorLoading ? (
+                  [...Array(8)].map((_, i) => (
+                    <div key={i} className="flex items-center gap-3 p-2 animate-pulse">
+                      <div className="w-12 h-12 rounded-xl bg-white/10 shrink-0" />
+                      <div className="flex-1">
+                        <div className="h-3 bg-white/10 rounded-full w-3/4 mb-2" />
+                        <div className="h-2.5 bg-white/10 rounded-full w-1/2" />
+                      </div>
+                    </div>
+                  ))
+                ) : directorSongs.length === 0 ? (
+                  <div className="text-center py-20 opacity-40">
+                    <p className="text-white font-bold text-lg">{selectedDirector.emoji}</p>
+                    <p className="text-white/60 text-sm mt-2">No songs found</p>
+                  </div>
+                ) : (
+                  directorSongs.map((song, idx) => (
+                    <div key={`dir-${song.id}-${idx}`} onClick={() => playSong(song)} className="flex items-center gap-3 p-2 rounded-xl cursor-pointer transition-all active:scale-[0.98] active:bg-white/5 group">
+                      <div className="relative shrink-0">
+                        <img src={song.thumbnail} alt="" className="w-12 h-12 object-cover rounded-xl shadow-sm" />
+                        {currentSong?.id === song.id && isPlaying && (
+                          <div className="absolute inset-0 bg-black/50 rounded-xl flex items-center justify-center">
+                            <div className="flex gap-0.5 items-end h-4">
+                              {[0, 1, 2].map(b => <div key={b} className="w-[3px] rounded-full animate-bounce" style={{ height: `${6 + b * 3}px`, backgroundColor: dominantColor, animationDelay: `${b * 0.1}s` }} />)}
+                            </div>
+                          </div>
+                        )}
+                        <div className="absolute top-1 left-1 bg-black/60 text-white text-[9px] font-black px-1.5 py-0.5 rounded-full">
+                          {idx + 1}
+                        </div>
+                      </div>
+                      <div className="flex-1 overflow-hidden">
+                        <h4 className="text-white text-[13px] font-semibold truncate">{song.title}</h4>
+                        <p className="text-white/40 text-[11px] truncate mt-0.5">{song.artist}</p>
+                      </div>
+                      <button onClick={(e) => { e.stopPropagation(); setShowSongOptions(song); }} className="p-2 shrink-0 opacity-100 md:opacity-0 md:group-hover:opacity-100 transition-opacity active:opacity-100">
+                        <MoreVertical size={16} className="text-white/40" />
+                      </button>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          )}
+          {/* PLAYLISTS VIEW */}
+          {activeTab === 'Playlists' && (
+            <div className="p-6 pt-10">
+              <h1 className="text-2xl font-bold text-white mb-8">Your Playlists</h1>
+              {createPlaylistForm}
+              <div className="space-y-3 pb-6">
+                {playlists.map((pl) => (
+                  <div
+                    key={pl.id}
+                    onClick={() => {
+                      setCurrentViewPlaylist(pl);
+                      setActiveTab('PlaylistDetails');
+                    }}
+                    className="flex items-center gap-4 bg-[#1a1c2a] p-4 rounded-2xl cursor-pointer border border-[#262837]"
+                  >
+                    <div className="w-12 h-12 bg-[#262837] rounded-xl flex items-center justify-center text-[#8cd92b]">
+                      <List size={24} />
+                    </div>
+                    <div className="flex-1">
+                      <h4 className="font-semibold text-white text-sm">{pl.name}</h4>
+                      <p className="text-xs text-gray-500">{pl.songs.length} songs</p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
-          if (isPlayingRef.current) {
-            backgroundAudio.play().catch(() => {});
-          }
-          return;
-        }
-        
-        if (isMobile) {
-          // On mobile, if we are in the foreground, we can fallback to iframe. If we are in the background, we must skip.
-          if (!document.hidden) {
-            console.warn("Mobile fatal audio error in foreground. Falling back to iframe...");
-            if (!useIframeFallback) setUseIframeFallback(true);
-          } else {
-            console.warn("Mobile fatal audio error in background. Skipping to next song...");
-            playNext();
-          }
-        } else {
-          console.warn("Fatal audio error on desktop. Falling back to iframe...");
-          if (!useIframeFallback) setUseIframeFallback(true);
-        }
-      };
-    }
-  }, [useIframeFallback, currentStreamUrl]);
+          {/* PLAYLIST DETAILS VIEW */}
+          {activeTab === 'PlaylistDetails' && currentViewPlaylist && (
+            <div className="p-6 pt-10 h-full">
+              <div className="flex items-center gap-4 mb-8">
+                <button onClick={() => setActiveTab('Playlists')} className="w-10 h-10 flex items-center justify-center bg-[#1a1c2a] rounded-full text-white">
+                  <ArrowLeft size={18} />
+                </button>
+                <h2 className="text-xl font-bold text-white">{currentViewPlaylist.name}</h2>
+              </div>
+              <div className="space-y-3 pb-10">
+                {currentViewPlaylist.songs.map((song, idx) => (
+                  <div key={idx} onClick={() => playSong(song)} className="flex items-center gap-3 bg-[#1a1c2a] p-3 rounded-2xl cursor-pointer border border-[#262837]">
+                    <img src={song.thumbnail} alt="" className="w-12 h-12 rounded-xl object-cover" />
+                    <div className="flex-1 overflow-hidden">
+                      <h4 className="font-semibold text-white text-sm truncate">{song.title}</h4>
+                      <p className="text-xs text-gray-400 truncate">{song.artist}</p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+          {/* PROFILE (LISTENING STATS) VIEW */}
+          {activeTab === 'Profile' && (
+            <div className="p-6 pt-12 h-full bg-[#121212] overflow-y-auto no-scrollbar">
+              <div className="text-center mb-10">
+                <div className="w-24 h-24 rounded-full bg-gradient-to-br from-[#8cd92b] to-[#22c7b5] mx-auto p-1 mb-4 shadow-[0_0_30px_rgba(140,217,43,0.3)]">
+                  <img src="/logo.png" className="w-full h-full rounded-full border-4 border-[#121212] object-cover" alt="User" />
+                </div>
+                <h2 className="text-2xl font-black text-white">Music Lover</h2>
+                <p className="text-white/50 text-sm font-bold mt-1">ISAI Premium User</p>
+              </div>
 
-  useEffect(() => {
-    if (backgroundAudio && currentStreamUrl && !useIframeFallback) {
-      const currentPos = backgroundAudio.currentTime;
-      
-      // Only set src if it's actually different to avoid unnecessary reloads
-      const absoluteUrl = new URL(currentStreamUrl, window.location.href).href;
-      if (backgroundAudio.src !== absoluteUrl) {
-        backgroundAudio.src = currentStreamUrl;
-        const savedProg = parseFloat(localStorage.getItem('savedProgress') || '0');
+              <h3 className="text-lg font-black text-white mb-4">Your Listening Stats 📊</h3>
+              <div className="grid grid-cols-2 gap-4 mb-8">
+                <div className="bg-[#1a1c2a] p-5 rounded-3xl border border-white/5">
+                  <Headphones size={24} className="text-[#8cd92b] mb-3" />
+                  <p className="text-white text-3xl font-black">{listenHistory.length}</p>
+                  <p className="text-white/40 text-[11px] font-bold uppercase tracking-wider mt-1">Total Streams</p>
+                </div>
+                <div className="bg-[#1a1c2a] p-5 rounded-3xl border border-white/5">
+                  <Clock size={24} className="text-[#22c7b5] mb-3" />
+                  <p className="text-white text-3xl font-black">
+                    {Math.floor(totalListeningSeconds / 3600)}h {Math.floor((totalListeningSeconds % 3600) / 60)}m
+                  </p>
+                  <p className="text-white/40 text-[11px] font-bold uppercase tracking-wider mt-1">Time Listened</p>
+                </div>
+              </div>
 
-        const handleMetadata = () => {
-          if (!isPlaying && savedProg > 0) {
-            backgroundAudio.currentTime = savedProg;
-          } else if (isPlaying && currentPos > 0) {
-            backgroundAudio.currentTime = currentPos;
-          }
-          backgroundAudio.removeEventListener('loadedmetadata', handleMetadata);
-        };
-        backgroundAudio.addEventListener('loadedmetadata', handleMetadata);
-      }
+              <h3 className="text-lg font-black text-white mb-4">Badges & Achievements 🏆</h3>
+              <div className="space-y-3 mb-10">
+                <div className="flex items-center gap-4 bg-[#1a1c2a] p-4 rounded-2xl border border-[#8cd92b]/30 shadow-[0_5px_20px_rgba(140,217,43,0.1)]">
+                  <div className="w-12 h-12 rounded-xl bg-[#8cd92b]/20 flex items-center justify-center text-2xl">🔥</div>
+                  <div>
+                    <h4 className="text-white font-bold">Trending Setter</h4>
+                    <p className="text-white/50 text-xs mt-0.5">Listened to 10+ Top Chart songs.</p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-4 bg-[#1a1c2a] p-4 rounded-2xl border border-white/5">
+                  <div className="w-12 h-12 rounded-xl bg-white/5 flex items-center justify-center text-2xl opacity-50">🎸</div>
+                  <div>
+                    <h4 className="text-white font-bold opacity-50">Anirudh Fanatic (Locked)</h4>
+                    <p className="text-white/50 text-xs mt-0.5">Stream Anirudh 50 times to unlock.</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+    </>
+  );
 
-      if (isPlaying) {
-        if (silentAudioRef.current) silentAudioRef.current.play().catch(() => {});
-        backgroundAudio.play().catch(e => {
-          console.error("URL change play failed", e);
-          const isMobile = typeof navigator !== 'undefined' && /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
-          if (isMobile) {
-            if (!document.hidden) {
-              if (!useIframeFallback) setUseIframeFallback(true);
-            } else {
-              // Screen is hidden/locked. Set playing to false to prevent stuck state.
-              setIsPlaying(false);
-              isPlayingRef.current = false;
-              if ('mediaSession' in navigator) {
-                navigator.mediaSession.playbackState = 'paused';
-              }
-            }
-          } else {
-            if (!useIframeFallback) setUseIframeFallback(true);
-          }
-        });
-        if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'playing';
-      } else {
-        backgroundAudio.pause();
-        if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused';
-      }
-    }
-  }, [currentStreamUrl, useIframeFallback, isPlaying]);
-
-// No native player needed for web PWA
 
   return (
     <div className="flex items-center justify-center bg-black overflow-hidden font-['Outfit'] aurora-bg" style={{ height: '100dvh' }}>
 
-      {/* Invisible HTML5 Audio to keep browser session alive for iOS/Android Background playing */}
-      {/* DO NOT add muted — muted audio doesn't hold the audio session on iOS */}
-      <audio
-        ref={silentAudioRef}
-        loop
-        playsInline
-        x-webkit-airplay="deny"
-        src="data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA="
-        style={{ display: 'none' }}
-      />
-
-      {/* Native Audio Proxy & YouTube Player Fallback */}
+      {/* YouTube player (kept off-screen; the UI below controls it) */}
       {currentSong && (
-        <div className="absolute top-[-9999px] left-[-9999px] w-[50px] h-[50px] opacity-0 pointer-events-none overflow-hidden">
-          {useIframeFallback ? (
-            <ReactPlayer
-              ref={playerRef}
-              url={currentSong.url}
-              playing={isPlaying}
-              onProgress={handleProgress}
-              onDuration={handleDuration}
-              onEnded={() => playNext()}
-              onError={(e) => {
-                console.error("Iframe error:", e);
-                playNext();
-              }}
-              volume={1}
-              width="50px"
-              height="50px"
-              config={{
-                youtube: {
-                  playerVars: {
-                    origin: window.location.origin,
-                    autoplay: 1,
-                  }
-                }
-              }}
-            />
-          ) : (
-            <div className="bg-green-500 w-10 h-10">CORE MODE</div>
-          )}
+        <div className="absolute top-[-9999px] left-[-9999px] w-[200px] h-[200px] opacity-0 pointer-events-none overflow-hidden">
+          <ReactPlayer
+            ref={playerRef}
+            url={`https://www.youtube.com/watch?v=${currentSong.id}`}
+            playing={isPlaying}
+            loop={isRepeat}
+            playbackRate={playbackSpeed}
+            playsinline
+            onStart={() => {
+              playErrorCountRef.current = 0;
+              if (resumeAtRef.current > 0) {
+                playerRef.current?.seekTo(resumeAtRef.current, 'seconds');
+                resumeAtRef.current = 0;
+              }
+            }}
+            onPlay={() => setIsPlaying(true)}
+            onPause={() => setIsPlaying(false)}
+            onProgress={handleProgress}
+            onDuration={setDuration}
+            onEnded={() => playNext(true)}
+            onError={handlePlayerError}
+            volume={1}
+            width="200px"
+            height="200px"
+          />
         </div>
       )}
 
       {/* App Container - Mobile Layout (Premium Dark Theme) */}
       <div className="w-full h-[100dvh] max-w-[450px] bg-black shadow-2xl relative overflow-hidden flex flex-col md:hidden text-white/70">
-
-        {/* Toast Notifications */}
-        <div className="absolute top-4 left-0 right-0 z-[100] flex flex-col items-center gap-2 pointer-events-none px-4">
-          {toasts.map(toast => (
-            <div key={toast.id} className={`flex items-center gap-3 px-4 py-3 rounded-2xl shadow-xl backdrop-blur-xl text-sm font-bold animate-slide-up-premium pointer-events-auto border ${toast.type === 'success' ? 'bg-[#1a2e1a]/90 border-[#8cd92b]/30 text-[#8cd92b]' : toast.type === 'error' ? 'bg-[#2e1a1a]/90 border-red-500/30 text-red-400' : 'bg-[#1a1a2e]/90 border-white/10 text-white/80'}`}>
-              {toast.type === 'success' ? <CheckCircle2 size={16} /> : toast.type === 'error' ? <WifiOff size={16} /> : <Bell size={16} />}
-              <span>{toast.message}</span>
-            </div>
-          ))}
-        </div>
 
         {/* Offline Banner */}
         {!isOnline && (
@@ -2113,7 +1768,7 @@ export default function App() {
                         setActiveCategory(cat);
                         if (cat !== 'All') {
                           setSearchQuery(cat);
-                          handleSearch(cat);
+                          searchYoutube(null, cat);
                         } else {
                           setSearchQuery('');
                         }
@@ -2473,73 +2128,7 @@ export default function App() {
             </div>
           )}
 
-          {/* DIRECTOR SONGS VIEW */}
-          {activeTab === 'DirectorSongs' && selectedDirector && (
-            <div className="overflow-x-hidden min-h-screen bg-[#121212] animate-fade-in animate-slide-up-premium">
-              {/* Hero Header */}
-              <div className={`relative px-5 pt-12 pb-8 overflow-hidden`} style={{ background: `linear-gradient(160deg, ${dominantColor}55 0%, #121212 100%)` }}>
-                <div className={`absolute inset-0 bg-gradient-to-br ${selectedDirector.color} opacity-20`} />
-                <button onClick={() => setActiveTab('Home')} className="relative z-10 mb-5 w-11 h-11 bg-black/20 rounded-full flex items-center justify-center hover:bg-black/40 active:scale-95 transition-all">
-                  <ArrowLeft size={18} className="text-white" />
-                </button>
-                <div className="relative z-10 flex items-center gap-4">
-                  <div className={`w-16 h-16 rounded-2xl bg-gradient-to-br ${selectedDirector.color} flex items-center justify-center text-3xl shadow-2xl`}>
-                    {selectedDirector.emoji}
-                  </div>
-                  <div>
-                    <p className="text-white/50 text-[10px] uppercase tracking-widest font-bold mb-1">✨ {selectedDirector.subtitle || 'Collection'}</p>
-                    <h1 className="text-2xl font-black text-white">{selectedDirector.name}</h1>
-                    <p className="text-white/40 text-xs mt-0.5">{directorSongs.length > 0 ? `${directorSongs.length} songs` : 'Loading...'}</p>
-                  </div>
-                </div>
-              </div>
-
-              {/* Song List */}
-              <div className="px-4 pb-24 space-y-1 mt-2">
-                {directorLoading ? (
-                  [...Array(8)].map((_, i) => (
-                    <div key={i} className="flex items-center gap-3 p-2 animate-pulse">
-                      <div className="w-12 h-12 rounded-xl bg-white/10 shrink-0" />
-                      <div className="flex-1">
-                        <div className="h-3 bg-white/10 rounded-full w-3/4 mb-2" />
-                        <div className="h-2.5 bg-white/10 rounded-full w-1/2" />
-                      </div>
-                    </div>
-                  ))
-                ) : directorSongs.length === 0 ? (
-                  <div className="text-center py-20 opacity-40">
-                    <p className="text-white font-bold text-lg">{selectedDirector.emoji}</p>
-                    <p className="text-white/60 text-sm mt-2">No songs found</p>
-                  </div>
-                ) : (
-                  directorSongs.map((song, idx) => (
-                    <div key={`dir-${song.id}-${idx}`} onClick={() => playSong(song)} className="flex items-center gap-3 p-2 rounded-xl cursor-pointer transition-all active:scale-[0.98] active:bg-white/5 group">
-                      <div className="relative shrink-0">
-                        <img src={song.thumbnail} alt="" className="w-12 h-12 object-cover rounded-xl shadow-sm" />
-                        {currentSong?.id === song.id && isPlaying && (
-                          <div className="absolute inset-0 bg-black/50 rounded-xl flex items-center justify-center">
-                            <div className="flex gap-0.5 items-end h-4">
-                              {[0, 1, 2].map(b => <div key={b} className="w-[3px] rounded-full animate-bounce" style={{ height: `${6 + b * 3}px`, backgroundColor: dominantColor, animationDelay: `${b * 0.1}s` }} />)}
-                            </div>
-                          </div>
-                        )}
-                        <div className="absolute top-1 left-1 bg-black/60 text-white text-[9px] font-black px-1.5 py-0.5 rounded-full">
-                          {idx + 1}
-                        </div>
-                      </div>
-                      <div className="flex-1 overflow-hidden">
-                        <h4 className="text-white text-[13px] font-semibold truncate">{song.title}</h4>
-                        <p className="text-white/40 text-[11px] truncate mt-0.5">{song.artist}</p>
-                      </div>
-                      <button onClick={(e) => { e.stopPropagation(); setShowSongOptions(song); }} className="p-2 shrink-0 opacity-100 md:opacity-0 md:group-hover:opacity-100 transition-opacity active:opacity-100">
-                        <MoreVertical size={16} className="text-white/40" />
-                      </button>
-                    </div>
-                  ))
-                )}
-              </div>
-            </div>
-          )}
+          {sharedViews}
 
           {/* SEARCH VIEW */}
           {activeTab === 'Search' && (
@@ -2655,104 +2244,6 @@ export default function App() {
             </div>
           )}
 
-          {/* PLAYLISTS VIEW */}
-          {activeTab === 'Playlists' && (
-            <div className="p-6 pt-10">
-              <h1 className="text-2xl font-bold text-white mb-8">Your Playlists</h1>
-              <div className="space-y-3 pb-6">
-                {playlists.map((pl) => (
-                  <div
-                    key={pl.id}
-                    onClick={() => {
-                      setCurrentViewPlaylist(pl);
-                      setActiveTab('PlaylistDetails');
-                    }}
-                    className="flex items-center gap-4 bg-[#1a1c2a] p-4 rounded-2xl cursor-pointer border border-[#262837]"
-                  >
-                    <div className="w-12 h-12 bg-[#262837] rounded-xl flex items-center justify-center text-[#8cd92b]">
-                      <List size={24} />
-                    </div>
-                    <div className="flex-1">
-                      <h4 className="font-semibold text-white text-sm">{pl.name}</h4>
-                      <p className="text-xs text-gray-500">{pl.songs.length} songs</p>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* PLAYLIST DETAILS VIEW */}
-          {activeTab === 'PlaylistDetails' && currentViewPlaylist && (
-            <div className="p-6 pt-10 h-full">
-              <div className="flex items-center gap-4 mb-8">
-                <button onClick={() => setActiveTab('Playlists')} className="w-10 h-10 flex items-center justify-center bg-[#1a1c2a] rounded-full text-white">
-                  <ArrowLeft size={18} />
-                </button>
-                <h2 className="text-xl font-bold text-white">{currentViewPlaylist.name}</h2>
-              </div>
-              <div className="space-y-3 pb-10">
-                {currentViewPlaylist.songs.map((song, idx) => (
-                  <div key={idx} onClick={() => playSong(song)} className="flex items-center gap-3 bg-[#1a1c2a] p-3 rounded-2xl cursor-pointer border border-[#262837]">
-                    <img src={song.thumbnail} alt="" className="w-12 h-12 rounded-xl object-cover" />
-                    <div className="flex-1 overflow-hidden">
-                      <h4 className="font-semibold text-white text-sm truncate">{song.title}</h4>
-                      <p className="text-xs text-gray-400 truncate">{song.artist}</p>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-
-
-          {/* PROFILE (LISTENING STATS) VIEW */}
-          {activeTab === 'Profile' && (
-            <div className="p-6 pt-12 h-full bg-[#121212] overflow-y-auto no-scrollbar">
-              <div className="text-center mb-10">
-                <div className="w-24 h-24 rounded-full bg-gradient-to-br from-[#8cd92b] to-[#22c7b5] mx-auto p-1 mb-4 shadow-[0_0_30px_rgba(140,217,43,0.3)]">
-                  <img src="/logo.png" className="w-full h-full rounded-full border-4 border-[#121212] object-cover" alt="User" />
-                </div>
-                <h2 className="text-2xl font-black text-white">Music Lover</h2>
-                <p className="text-white/50 text-sm font-bold mt-1">ISAI Premium User</p>
-              </div>
-
-              <h3 className="text-lg font-black text-white mb-4">Your Listening Stats 📊</h3>
-              <div className="grid grid-cols-2 gap-4 mb-8">
-                <div className="bg-[#1a1c2a] p-5 rounded-3xl border border-white/5">
-                  <Headphones size={24} className="text-[#8cd92b] mb-3" />
-                  <p className="text-white text-3xl font-black">{listenHistory.length}</p>
-                  <p className="text-white/40 text-[11px] font-bold uppercase tracking-wider mt-1">Total Streams</p>
-                </div>
-                <div className="bg-[#1a1c2a] p-5 rounded-3xl border border-white/5">
-                  <Clock size={24} className="text-[#22c7b5] mb-3" />
-                  <p className="text-white text-3xl font-black">
-                    {Math.floor(totalListeningSeconds / 3600)}h {Math.floor((totalListeningSeconds % 3600) / 60)}m
-                  </p>
-                  <p className="text-white/40 text-[11px] font-bold uppercase tracking-wider mt-1">Time Listened</p>
-                </div>
-              </div>
-
-              <h3 className="text-lg font-black text-white mb-4">Badges & Achievements 🏆</h3>
-              <div className="space-y-3 mb-10">
-                <div className="flex items-center gap-4 bg-[#1a1c2a] p-4 rounded-2xl border border-[#8cd92b]/30 shadow-[0_5px_20px_rgba(140,217,43,0.1)]">
-                  <div className="w-12 h-12 rounded-xl bg-[#8cd92b]/20 flex items-center justify-center text-2xl">🔥</div>
-                  <div>
-                    <h4 className="text-white font-bold">Trending Setter</h4>
-                    <p className="text-white/50 text-xs mt-0.5">Listened to 10+ Top Chart songs.</p>
-                  </div>
-                </div>
-                <div className="flex items-center gap-4 bg-[#1a1c2a] p-4 rounded-2xl border border-white/5">
-                  <div className="w-12 h-12 rounded-xl bg-white/5 flex items-center justify-center text-2xl opacity-50">🎸</div>
-                  <div>
-                    <h4 className="text-white font-bold opacity-50">Anirudh Fanatic (Locked)</h4>
-                    <p className="text-white/50 text-xs mt-0.5">Stream Anirudh 50 times to unlock.</p>
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
         </div>
 
         {/* NOW PLAYING FULL-SCREEN OVERLAY (Spotify/YouTube Music style slide-up) */}
@@ -2804,7 +2295,7 @@ export default function App() {
                 <span className="text-[10px] uppercase tracking-widest text-[#a0a0a0]">Now Playing</span>
                 <span className="text-xs truncate max-w-[200px] mx-auto">{currentSong?.title || 'Unknown Title'}</span>
               </div>
-              <button onClick={() => setShowShareCard(true)} className="p-2 -mr-2 text-white/70 hover:text-white transition-colors">
+              <button onClick={() => setShareCardSong(currentSong)} className="p-2 -mr-2 text-white/70 hover:text-white transition-colors">
                 <Instagram size={24} />
               </button>
             </div>
@@ -2819,9 +2310,8 @@ export default function App() {
                   }}
                   className={`mt-2 mb-2 w-[min(310px,75vw)] aspect-square relative mx-auto rounded-3xl overflow-hidden bg-[#1a1c2a] shrink-0 border border-[#ffffff1a] transition-all duration-300 ${isPlaying ? 'scale-[1.02]' : 'scale-100'}`}
                   style={{
-                    // Dynamic Glowing Halo based on audio bass (audioData[2] is roughly lower frequencies)
-                    boxShadow: visualizerMode !== 2 && isPlaying && audioData.length > 0
-                      ? `0 20px 60px -10px ${dominantColor}${Math.floor((audioData[2] / 255) * 99).toString(16).padStart(2, '0')}, 0 0 ${Math.floor((audioData[2] / 255) * 60)}px ${dominantColor}50`
+                    boxShadow: visualizerMode !== 2 && isPlaying
+                      ? `0 20px 60px -10px ${dominantColor}60, 0 0 40px ${dominantColor}50`
                       : `0 30px 60px rgba(0,0,0,0.7)`
                   }}
                 >
@@ -2832,25 +2322,9 @@ export default function App() {
                     onError={(e) => { e.target.src = currentSong.thumbnail || '/logo.png'; }}
                   />
 
-                  {/* Equalizer Overlay - REAL-TIME REACTIVE */}
                   {visualizerMode === 0 && (
-                    <div className="absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-black/80 via-black/20 to-transparent flex items-end justify-center gap-[3px] px-8 pb-4 z-10 pointer-events-none">
-                      {Array.from({ length: 24 }).map((_, i) => {
-                        // Map audio frequency data to bars
-                        const dataLen = audioData.length || 1;
-                        const value = audioData[i % dataLen] || 0;
-                        const height = (value / 255) * 100;
-                        return (
-                          <div key={i} className="flex-1 max-w-[4px] rounded-full transition-all duration-150"
-                            style={{
-                              height: `${Math.max(12, height)}%`,
-                              backgroundColor: dominantColor,
-                              boxShadow: `0 0 10px ${dominantColor}66`
-                            }}>
-                          </div>
-                        )
-                      })}
-                    </div>
+                    <Equalizer bars={24} playing={isPlaying} color={dominantColor} barClassName="max-w-[4px]"
+                      className="absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-black/80 via-black/20 to-transparent flex items-end justify-center gap-[3px] px-8 pb-4 z-10 pointer-events-none" />
                   )}
                 </div>
 
@@ -2901,7 +2375,7 @@ export default function App() {
 
                 {/* Controls */}
                 <div className="flex items-center justify-between w-full max-w-[340px] mt-4 mb-8">
-                  <button className="text-[#8cd92b] hover:text-white transition-all active:scale-75 p-2"><Shuffle size={20} /></button>
+                  <button onClick={shuffleQueue} aria-label="Shuffle queue" className="text-[#a0a0a0] hover:text-white transition-all active:scale-75 p-2"><Shuffle size={20} /></button>
                   <button onClick={playPrev} className="text-white hover:text-white transition-all active:scale-75 p-2"><SkipBack size={32} fill="currentColor" /></button>
 
                   <button
@@ -2912,7 +2386,7 @@ export default function App() {
                   </button>
 
                   <button onClick={playNext} className="text-white hover:text-white transition-all active:scale-75 p-2"><SkipForward size={32} fill="currentColor" /></button>
-                  <button className="text-[#a0a0a0] hover:text-white transition-all active:scale-75 p-2"><Repeat size={20} /></button>
+                  <button onClick={toggleRepeat} aria-label="Repeat song" aria-pressed={isRepeat} className={`${isRepeat ? 'text-[#8cd92b]' : 'text-[#a0a0a0]'} hover:text-white transition-all active:scale-75 p-2`}><Repeat size={20} /></button>
                 </div>
 
                 {/* Bottom Tool Bar */}
@@ -2922,7 +2396,7 @@ export default function App() {
                     {sleepMinutesLeft > 0 && <span className="text-[8px] font-bold">{sleepMinutesLeft}m</span>}
                   </button>
 
-                  <button onClick={() => setIsLyricsVisible(true)} className="text-[#a0a0a0] hover:text-white transition-all active:scale-75 flex flex-col items-center gap-1">
+                  <button onClick={() => openLyrics(currentSong)} className="text-[#a0a0a0] hover:text-white transition-all active:scale-75 flex flex-col items-center gap-1">
                     <Mic2 size={20} />
                     <span className="text-[8px] font-bold uppercase tracking-tighter">Lyrics</span>
                   </button>
@@ -2939,7 +2413,7 @@ export default function App() {
                     {showSpeedMenu && (
                       <div className="absolute bottom-10 left-1/2 -translate-x-1/2 bg-[#1a1c2a] border border-[#262837] rounded-2xl shadow-2xl p-2 z-50 flex flex-col gap-1 min-w-[80px]">
                         {[0.5, 0.75, 1, 1.25, 1.5, 2].map(s => (
-                          <button key={s} onClick={() => { setPlaybackSpeed(s); setShowSpeedMenu(false); if (backgroundAudio) backgroundAudio.playbackRate = s; showToast(`Speed: ${s}x 🎚️`, 'info'); }}
+                          <button key={s} onClick={() => { setPlaybackSpeed(s); setShowSpeedMenu(false); showToast(`Speed: ${s}x 🎚️`, 'info'); }}
                             className={`text-sm font-bold px-3 py-1.5 rounded-xl transition-all ${playbackSpeed === s ? 'bg-[#8cd92b] text-black' : 'text-white hover:bg-[#262837]'}`}
                           >{s}x</button>
                         ))}
@@ -2952,7 +2426,7 @@ export default function App() {
                     <span className="text-[8px] font-bold uppercase tracking-tighter">Share</span>
                   </button>
 
-                  <button className="text-[#a0a0a0] hover:text-white transition-all active:scale-75 flex flex-col items-center gap-1">
+                  <button onClick={() => document.getElementById('up-next')?.scrollIntoView({ behavior: 'smooth' })} className="text-[#a0a0a0] hover:text-white transition-all active:scale-75 flex flex-col items-center gap-1">
                     <List size={20} />
                     <span className="text-[8px] font-bold uppercase tracking-tighter">Queue</span>
                   </button>
@@ -2960,7 +2434,7 @@ export default function App() {
 
                 {/* Mobile Up Next Mini preview */}
                 {queue.length > 0 && (
-                  <div className="w-full max-w-[340px] mt-2 mb-8 text-left">
+                  <div id="up-next" className="w-full max-w-[340px] mt-2 mb-8 text-left">
                     <div className="flex items-center justify-between text-[14px] font-bold text-white mb-4">
                       <span className="bg-[#1a1a1a] px-4 py-1.5 rounded-full shadow-sm border border-[#262837] flex items-center gap-2">Up Next <List size={14} className="text-white" /></span>
                       {isFetchingQueue && <div className="w-3 h-3 border-2 border-white border-t-transparent rounded-full animate-spin"></div>}
@@ -3006,123 +2480,6 @@ export default function App() {
                 <h3 className="text-lg font-bold text-white">No Track Selected</h3>
               </div>
             )}
-          </div>
-        )}
-
-        {/* LYRICS OVERLAY */}
-        {isLyricsVisible && currentSong && (
-          <div className="absolute inset-0 z-[60] bg-[#121212] animate-slide-up-premium flex flex-col">
-            <div
-              className="absolute inset-0 z-0 opacity-40 blur-[120px] scale-150"
-              style={{ background: `radial-gradient(circle at 30% 30%, ${dominantColor}ff 0%, #121212 100%)` }}
-            ></div>
-
-            <div className="flex items-center justify-between p-6 z-10">
-              <button onClick={() => setIsLyricsVisible(false)} className="p-2 bg-white/10 rounded-full text-white backdrop-blur-md">
-                <ChevronDown size={24} />
-              </button>
-              <div className="text-center">
-                <p className="text-[10px] uppercase tracking-widest text-[#a0a0a0] font-bold">Lyrics</p>
-                <p className="text-xs text-white font-bold truncate max-w-[200px]">{currentSong.title}</p>
-              </div>
-              <div className="w-10"></div>
-            </div>
-
-            <div className="flex-1 overflow-y-auto px-8 py-10 z-10 no-scrollbar text-left flex flex-col gap-8">
-              <h2 className="text-3xl md:text-4xl font-black text-white/90 leading-tight">
-                Music is what feelings sound like.
-              </h2>
-              <div className="space-y-6 opacity-60">
-                <p className="text-2xl font-bold">{currentSong.title}</p>
-                <p className="text-xl font-semibold">By {currentSong.artist}</p>
-                <p className="text-lg italic">Instrumental or lyrics currently being fetched...</p>
-              </div>
-
-              <div className="mt-auto pt-10 border-t border-white/5 space-y-2 opacity-40">
-                <p className="text-sm">Enjoy the rhythm,</p>
-                <p className="text-sm">Feel the soul of ISAI.</p>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* PREMIUM BOTTOM SHEET OPTIONS MENU */}
-        {showSongOptions && (
-          <div className="fixed inset-0 z-[100] animate-fade-in">
-            <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={() => setShowSongOptions(null)} />
-            <div className="absolute bottom-0 left-0 right-0 glass-dark rounded-t-[40px] p-6 pb-[calc(2rem + env(safe-area-inset-bottom))] border-t border-white/10 animate-slide-up shadow-[0_-20px_60px_rgba(0,0,0,0.6)]">
-              {/* Handle */}
-              <div className="flex justify-center mb-6">
-                <div className="w-12 h-1.5 rounded-full bg-white/20" />
-              </div>
-
-              <div className="flex items-center gap-4 mb-8">
-                <img src={showSongOptions.thumbnail} className="w-16 h-16 rounded-2xl object-cover shadow-xl" alt="" />
-                <div className="flex-1 overflow-hidden">
-                  <h3 className="text-white font-black text-lg truncate leading-tight">{cleanTitle(showSongOptions.title)}</h3>
-                  <p className="text-white/40 text-[11px] font-bold uppercase tracking-widest truncate mt-1">{showSongOptions.artist}</p>
-                </div>
-              </div>
-
-              <div className="space-y-2">
-                {[
-                  { label: favoriteIds.has(showSongOptions.id) ? 'Remove from Favorites' : 'Add to Favorites', icon: <Heart size={20} fill={favoriteIds.has(showSongOptions.id) ? '#8cd92b' : 'none'} className={favoriteIds.has(showSongOptions.id) ? 'text-[#8cd92b]' : 'text-white'} />, action: () => { toggleFavorite(null, showSongOptions); setShowSongOptions(null); } },
-                  { label: 'Share this Song', icon: <Share2 size={20} />, action: () => { setShowShareCard(true); setShowSongOptions(null); } },
-                  { label: 'View Lyrics', icon: <FileText size={20} />, action: () => { setIsLyricsVisible(true); setShowSongOptions(null); } },
-                  { label: 'Add to Playlist', icon: <List size={20} />, action: () => { setShowPlaylistModal({ isOpen: true, songInfo: showSongOptions }); setShowSongOptions(null); } },
-                  { label: 'Remove from History', icon: <Trash2 size={20} className="text-red-400" />, action: () => { setListenHistory(prev => prev.filter(s => s.id !== showSongOptions.id)); setShowSongOptions(null); } },
-                ].map((option, i) => (
-                  <button
-                    key={i}
-                    onClick={option.action}
-                    className="w-full h-14 flex items-center gap-4 px-4 glass-card rounded-2xl active:scale-95 transition-all outline-none"
-                  >
-                    <div className="w-10 h-10 flex items-center justify-center rounded-xl bg-white/5">
-                      {option.icon}
-                    </div>
-                    <span className="text-white/80 font-bold text-sm">{option.label}</span>
-                  </button>
-                ))}
-              </div>
-
-              <button
-                onClick={() => setShowSongOptions(null)}
-                className="w-full h-14 mt-4 flex items-center justify-center text-white/40 font-black uppercase tracking-widest text-[11px]"
-              >
-                Cancel
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* PLAYLIST MODAL */}
-        {showPlaylistModal.isOpen && (
-          <div className="absolute inset-0 z-50 bg-[#121422]/90 backdrop-blur-sm flex flex-col justify-end transition-all">
-            <div className="bg-[#1a1c2a] rounded-t-3xl p-6 border-t border-[#262837] animate-slide-up shadow-[0_-20px_40px_rgba(0,0,0,0.5)] max-h-[80vh] flex flex-col">
-              <div className="flex items-center justify-between mb-6 shrink-0">
-                <h3 className="text-white font-bold text-lg">Add to Playlist</h3>
-                <button onClick={() => setShowPlaylistModal({ isOpen: false, songInfo: null })} className="p-2 bg-[#262837] rounded-full text-gray-400 hover:text-white transition-colors">
-                  <X size={16} />
-                </button>
-              </div>
-              <div className="flex items-center gap-3 mb-6 bg-[#121422] p-3 rounded-2xl border border-[#262837]/50 shrink-0">
-                <img src={showPlaylistModal.songInfo?.thumbnail} alt="" className="w-12 h-12 rounded-xl object-cover" />
-                <div className="flex-1 overflow-hidden pr-2">
-                  <h4 className="text-white text-sm font-semibold truncate">{showPlaylistModal.songInfo?.title}</h4>
-                  <p className="text-xs text-gray-500 truncate mt-0.5">{showPlaylistModal.songInfo?.artist}</p>
-                </div>
-              </div>
-              <div className="space-y-2 overflow-y-auto no-scrollbar flex-1 pb-4">
-                {playlists.filter(pl => !pl.isAuto).map(pl => (
-                  <div key={pl.id} onClick={() => addToPlaylist(pl.id, showPlaylistModal.songInfo)} className="flex items-center justify-between p-3 bg-[#262837]/50 hover:bg-[#262837] rounded-xl cursor-pointer transition-colors border border-transparent hover:border-[#8cd92b]/50">
-                    <div className="flex items-center gap-3">
-                      <FolderPlus size={20} className="text-[#8cd92b]" />
-                      <span className="text-white text-sm font-medium">{pl.name}</span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
           </div>
         )}
 
@@ -3186,50 +2543,6 @@ export default function App() {
           </div>
         )}
 
-        {/* SHARE CARD / INSTA STORY GENERATOR MODAL */}
-        {showShareCard && currentSong && (
-          <div className="absolute inset-0 z-[100] bg-black/90 backdrop-blur-md flex flex-col items-center justify-center p-6 animate-fade-in">
-            <button onClick={() => setShowShareCard(false)} className="absolute top-12 right-6 p-3 bg-white/10 rounded-full text-white active:scale-90 transition-all">
-              <X size={24} />
-            </button>
-            <h2 className="text-white text-xl font-bold mb-6">Share to Story</h2>
-
-            {/* The Actual Rendered Card */}
-            <div
-              ref={shareCardRef}
-              className="w-full max-w-[320px] aspect-[9/16] rounded-[32px] relative overflow-hidden shadow-2xl bg-[#121212] flex flex-col border border-white/20"
-            >
-              <img src={getHighResImage(currentSong.thumbnail)} alt="bg" className="absolute inset-0 w-full h-full object-cover opacity-60 blur-2xl scale-[1.5]" />
-              <div className="absolute inset-0 bg-gradient-to-b from-black/10 via-black/60 to-[#121212]" />
-
-              <div className="relative z-10 flex-1 flex flex-col items-center justify-center p-8 text-center mt-10">
-                <img src={getHighResImage(currentSong.thumbnail)} alt="cover" className="w-[200px] h-[200px] rounded-2xl shadow-2xl mb-8 object-cover border border-white/10" />
-                <h3 className="text-white font-black text-2xl leading-tight mb-2 drop-shadow-md">{currentSong.title}</h3>
-                <p className="text-white/70 font-bold text-sm mb-4">{currentSong.artist}</p>
-                <div className="w-full h-1 bg-white/20 rounded-full mt-4 overflow-hidden">
-                  <div className="w-1/2 h-full bg-[#8cd92b]"></div>
-                </div>
-              </div>
-
-              <div className="relative z-10 shrink-0 p-8 pt-0 flex flex-col items-center">
-                <div className="flex items-center gap-2 mb-2">
-                  <img src="/logo.png" alt="logo" className="w-8 h-8 rounded-lg" />
-                  <span className="text-white font-black text-xl italic tracking-tighter">ISAI</span>
-                </div>
-                <p className="text-white/40 text-[10px] font-bold uppercase tracking-widest">Listen exclusively on Play Infinity</p>
-              </div>
-            </div>
-
-            <button
-              onClick={handleDownloadShareCard}
-              className="mt-8 bg-gradient-to-r from-purple-500 to-[#8cd92b] text-black font-black text-lg py-4 px-10 rounded-full flex items-center gap-3 shadow-[0_10px_30px_rgba(140,217,43,0.3)] active:scale-95 transition-all"
-            >
-              <Camera size={24} /> Save to Gallery
-            </button>
-            <p className="text-white/50 text-[11px] font-bold mt-4">Downloads image so you can upload to WhatsApp/Insta</p>
-          </div>
-        )}
-
         {/* PREMIUM FLOATING NAVIGATION ISLAND */}
         <div className="absolute bottom-6 left-1/2 -translate-x-1/2 w-[min(380px,94%)] h-16 glass-dark rounded-[26px] border border-white/10 flex items-center justify-around px-2 z-[60] shadow-[0_20px_50px_rgba(0,0,0,0.6)] animate-slide-up-premium">
           <button onClick={() => setActiveTab('Home')} className={`flex flex-col items-center justify-center gap-1.5 transition-all w-14 h-12 rounded-2xl active:scale-90 ${activeTab === 'Home' ? 'text-[#8cd92b]' : 'text-white/30'}`}>
@@ -3277,7 +2590,8 @@ export default function App() {
               { icon: <Home size={18} />, label: 'Explore', tab: 'Home' },
               { icon: <Search size={18} />, label: 'Search', tab: 'Search' },
               { icon: <Heart size={18} />, label: 'Favorites', tab: 'Favorites' },
-              { icon: <Download size={18} />, label: 'Downloads', tab: 'History' },
+              { icon: <History size={18} />, label: 'History', tab: 'History' },
+              { icon: <List size={18} />, label: 'Playlists', tab: 'Playlists' },
             ].map((item) => (
               <button
                 key={item.tab}
@@ -3295,13 +2609,6 @@ export default function App() {
             ))}
           </nav>
 
-          {/* Bottom */}
-          <div className="mt-auto">
-            <button className="w-full flex items-center gap-3 px-3 py-3 rounded-xl text-sm font-semibold text-[#6b6f80] hover:text-white hover:bg-white/5 transition-all">
-              <Settings size={18} />
-              <span>Settings</span>
-            </button>
-          </div>
         </div>
 
         {/* MIDDLE COLUMN */}
@@ -3654,6 +2961,8 @@ export default function App() {
               </div>
             )}
 
+            {sharedViews}
+
           </div>
         </div>
 
@@ -3685,11 +2994,11 @@ export default function App() {
                     </p>
                     <div className="flex items-center gap-2">
                       <AnimatedHeart size={16} isFavorite={favoriteIds.has(currentSong.id)} onClick={(e) => toggleFavorite(e, currentSong)} />
-                      <button className="text-[#6b6f80] hover:text-white transition-colors">
-                        <Share2 size={15} onClick={() => shareSong(currentSong)} />
+                      <button onClick={() => shareSong(currentSong)} aria-label="Share" className="text-[#6b6f80] hover:text-white transition-colors">
+                        <Share2 size={15} />
                       </button>
-                      <button className="text-[#6b6f80] hover:text-white transition-colors">
-                        <MoreHorizontal size={15} onClick={() => setShowSongOptions(currentSong)} />
+                      <button onClick={() => setShowSongOptions(currentSong)} aria-label="More options" className="text-[#6b6f80] hover:text-white transition-colors">
+                        <MoreHorizontal size={15} />
                       </button>
                     </div>
                   </div>
@@ -3757,7 +3066,7 @@ export default function App() {
 
                 {/* Music Controls */}
                 <div className="flex items-center justify-between mb-4">
-                  <button className="text-[#4a4f62] hover:text-white transition-all active:scale-75 p-1">
+                  <button onClick={shuffleQueue} aria-label="Shuffle queue" className="text-[#4a4f62] hover:text-white transition-all active:scale-75 p-1">
                     <Shuffle size={16} />
                   </button>
                   <button onClick={playPrev} className="text-[#a0a3b1] hover:text-white transition-all active:scale-75 p-1">
@@ -3776,32 +3085,13 @@ export default function App() {
                   <button onClick={playNext} className="text-[#a0a3b1] hover:text-white transition-all active:scale-75 p-1">
                     <SkipForward size={22} fill="currentColor" />
                   </button>
-                  <button className="text-[#4a4f62] hover:text-white transition-all active:scale-75 p-1">
+                  <button onClick={toggleRepeat} aria-label="Repeat song" aria-pressed={isRepeat} className={`${isRepeat ? 'text-[#8cd92b]' : 'text-[#4a4f62]'} hover:text-white transition-all active:scale-75 p-1`}>
                     <Repeat size={16} />
                   </button>
                 </div>
 
-                {/* Equalizer Bars */}
-                <div className="flex items-end justify-center gap-[2.5px] h-10 px-2">
-                  {Array.from({ length: 32 }).map((_, i) => {
-                    const val = audioData[i % (audioData.length || 1)] || 0;
-                    const heightPct = isPlaying
-                      ? Math.max(8, (val / 255) * 100)
-                      : 8 + Math.sin(Date.now() / 800 + i * 0.4) * 4;
-                    return (
-                      <div
-                        key={i}
-                        className="flex-1 max-w-[5px] rounded-full transition-all"
-                        style={{
-                          height: `${heightPct}%`,
-                          backgroundColor: dominantColor,
-                          opacity: isPlaying ? 0.75 + (val / 255) * 0.25 : 0.2,
-                          transitionDuration: isPlaying ? '80ms' : '400ms'
-                        }}
-                      />
-                    );
-                  })}
-                </div>
+                <Equalizer bars={32} playing={isPlaying} color={dominantColor} barClassName="max-w-[5px]"
+                  className="flex items-end justify-center gap-[2.5px] h-10 px-2" />
               </div>
 
               {/* ── BOTTOM: Info / Lyrics Tabs ── */}
@@ -3997,6 +3287,178 @@ export default function App() {
         </div>
 
       </div>
+
+      {/* Overlays shared by the mobile and desktop layouts */}
+        {/* Toast Notifications */}
+        <div className="fixed top-4 left-0 right-0 z-[110] flex flex-col items-center gap-2 pointer-events-none px-4">
+          {toasts.map(toast => (
+            <div key={toast.id} className={`flex items-center gap-3 px-4 py-3 rounded-2xl shadow-xl backdrop-blur-xl text-sm font-bold animate-slide-up-premium pointer-events-auto border ${toast.type === 'success' ? 'bg-[#1a2e1a]/90 border-[#8cd92b]/30 text-[#8cd92b]' : toast.type === 'error' ? 'bg-[#2e1a1a]/90 border-red-500/30 text-red-400' : 'bg-[#1a1a2e]/90 border-white/10 text-white/80'}`}>
+              {toast.type === 'success' ? <CheckCircle2 size={16} /> : toast.type === 'error' ? <WifiOff size={16} /> : <Bell size={16} />}
+              <span>{toast.message}</span>
+            </div>
+          ))}
+        </div>
+
+        {/* LYRICS OVERLAY */}
+        {lyricsView && (
+          <div className="fixed inset-0 z-[100] bg-[#121212] animate-slide-up-premium flex flex-col">
+            <div
+              className="absolute inset-0 z-0 opacity-40 blur-[120px] scale-150"
+              style={{ background: `radial-gradient(circle at 30% 30%, ${dominantColor}ff 0%, #121212 100%)` }}
+            ></div>
+
+            <div className="flex items-center justify-between p-6 z-10">
+              <button onClick={() => setLyricsView(null)} className="p-2 bg-white/10 rounded-full text-white backdrop-blur-md">
+                <ChevronDown size={24} />
+              </button>
+              <div className="text-center">
+                <p className="text-[10px] uppercase tracking-widest text-[#a0a0a0] font-bold">Lyrics</p>
+                <p className="text-xs text-white font-bold truncate max-w-[200px]">{lyricsView.song.title}</p>
+              </div>
+              <div className="w-10"></div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto px-8 py-10 z-10 no-scrollbar text-left flex flex-col gap-8">
+              <div>
+                <p className="text-2xl font-bold text-white">{lyricsView.song.title}</p>
+                <p className="text-white/60 font-semibold mt-2">By {lyricsView.song.artist}</p>
+              </div>
+              <pre className="text-white/80 text-lg leading-relaxed font-sans whitespace-pre-wrap break-words">
+                {lyricsView.text === undefined ? 'Fetching lyrics...' : lyricsView.text || 'Lyrics not available for this song.'}
+              </pre>
+
+              <div className="mt-auto pt-10 border-t border-white/5 space-y-2 opacity-40">
+                <p className="text-sm">Enjoy the rhythm,</p>
+                <p className="text-sm">Feel the soul of ISAI.</p>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* PREMIUM BOTTOM SHEET OPTIONS MENU */}
+        {showSongOptions && (
+          <div className="fixed inset-0 z-[100] animate-fade-in">
+            <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={() => setShowSongOptions(null)} />
+            <div className="absolute bottom-0 left-0 right-0 md:max-w-md md:mx-auto glass-dark rounded-t-[40px] p-6 pb-[calc(2rem + env(safe-area-inset-bottom))] border-t border-white/10 animate-slide-up shadow-[0_-20px_60px_rgba(0,0,0,0.6)]">
+              {/* Handle */}
+              <div className="flex justify-center mb-6">
+                <div className="w-12 h-1.5 rounded-full bg-white/20" />
+              </div>
+
+              <div className="flex items-center gap-4 mb-8">
+                <img src={showSongOptions.thumbnail} className="w-16 h-16 rounded-2xl object-cover shadow-xl" alt="" />
+                <div className="flex-1 overflow-hidden">
+                  <h3 className="text-white font-black text-lg truncate leading-tight">{cleanTitle(showSongOptions.title)}</h3>
+                  <p className="text-white/40 text-[11px] font-bold uppercase tracking-widest truncate mt-1">{showSongOptions.artist}</p>
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                {[
+                  { label: favoriteIds.has(showSongOptions.id) ? 'Remove from Favorites' : 'Add to Favorites', icon: <Heart size={20} fill={favoriteIds.has(showSongOptions.id) ? '#8cd92b' : 'none'} className={favoriteIds.has(showSongOptions.id) ? 'text-[#8cd92b]' : 'text-white'} />, action: () => { toggleFavorite(null, showSongOptions); setShowSongOptions(null); } },
+                  { label: 'Share this Song', icon: <Share2 size={20} />, action: () => { setShareCardSong(showSongOptions); setShowSongOptions(null); } },
+                  { label: 'View Lyrics', icon: <FileText size={20} />, action: () => { openLyrics(showSongOptions); setShowSongOptions(null); } },
+                  { label: 'Add to Playlist', icon: <List size={20} />, action: () => { setShowPlaylistModal({ isOpen: true, songInfo: showSongOptions }); setShowSongOptions(null); } },
+                  { label: 'Remove from History', icon: <Trash2 size={20} className="text-red-400" />, action: () => { setListenHistory(prev => prev.filter(s => s.id !== showSongOptions.id)); setShowSongOptions(null); } },
+                ].map((option, i) => (
+                  <button
+                    key={i}
+                    onClick={option.action}
+                    className="w-full h-14 flex items-center gap-4 px-4 glass-card rounded-2xl active:scale-95 transition-all outline-none"
+                  >
+                    <div className="w-10 h-10 flex items-center justify-center rounded-xl bg-white/5">
+                      {option.icon}
+                    </div>
+                    <span className="text-white/80 font-bold text-sm">{option.label}</span>
+                  </button>
+                ))}
+              </div>
+
+              <button
+                onClick={() => setShowSongOptions(null)}
+                className="w-full h-14 mt-4 flex items-center justify-center text-white/40 font-black uppercase tracking-widest text-[11px]"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* PLAYLIST MODAL */}
+        {showPlaylistModal.isOpen && (
+          <div className="fixed inset-0 z-[100] bg-[#121422]/90 backdrop-blur-sm flex flex-col justify-end transition-all">
+            <div className="w-full md:max-w-md md:mx-auto bg-[#1a1c2a] rounded-t-3xl p-6 border-t border-[#262837] animate-slide-up shadow-[0_-20px_40px_rgba(0,0,0,0.5)] max-h-[80vh] flex flex-col">
+              <div className="flex items-center justify-between mb-6 shrink-0">
+                <h3 className="text-white font-bold text-lg">Add to Playlist</h3>
+                <button onClick={() => setShowPlaylistModal({ isOpen: false, songInfo: null })} className="p-2 bg-[#262837] rounded-full text-gray-400 hover:text-white transition-colors">
+                  <X size={16} />
+                </button>
+              </div>
+              <div className="flex items-center gap-3 mb-6 bg-[#121422] p-3 rounded-2xl border border-[#262837]/50 shrink-0">
+                <img src={showPlaylistModal.songInfo?.thumbnail} alt="" className="w-12 h-12 rounded-xl object-cover" />
+                <div className="flex-1 overflow-hidden pr-2">
+                  <h4 className="text-white text-sm font-semibold truncate">{showPlaylistModal.songInfo?.title}</h4>
+                  <p className="text-xs text-gray-500 truncate mt-0.5">{showPlaylistModal.songInfo?.artist}</p>
+                </div>
+              </div>
+              {createPlaylistForm}
+              <div className="space-y-2 overflow-y-auto no-scrollbar flex-1 pb-4">
+                {playlists.filter(pl => !pl.isAuto).map(pl => (
+                  <div key={pl.id} onClick={() => addToPlaylist(pl.id, showPlaylistModal.songInfo)} className="flex items-center justify-between p-3 bg-[#262837]/50 hover:bg-[#262837] rounded-xl cursor-pointer transition-colors border border-transparent hover:border-[#8cd92b]/50">
+                    <div className="flex items-center gap-3">
+                      <FolderPlus size={20} className="text-[#8cd92b]" />
+                      <span className="text-white text-sm font-medium">{pl.name}</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* SHARE CARD / INSTA STORY GENERATOR MODAL */}
+        {shareCardSong && (
+          <div className="fixed inset-0 z-[100] bg-black/90 backdrop-blur-md flex flex-col items-center justify-center p-6 animate-fade-in">
+            <button onClick={() => setShareCardSong(null)} className="absolute top-12 right-6 p-3 bg-white/10 rounded-full text-white active:scale-90 transition-all">
+              <X size={24} />
+            </button>
+            <h2 className="text-white text-xl font-bold mb-6">Share to Story</h2>
+
+            {/* The Actual Rendered Card */}
+            <div
+              ref={shareCardRef}
+              className="w-full max-w-[320px] aspect-[9/16] rounded-[32px] relative overflow-hidden shadow-2xl bg-[#121212] flex flex-col border border-white/20"
+            >
+              <img src={getHighResImage(shareCardSong.thumbnail)} alt="bg" className="absolute inset-0 w-full h-full object-cover opacity-60 blur-2xl scale-[1.5]" />
+              <div className="absolute inset-0 bg-gradient-to-b from-black/10 via-black/60 to-[#121212]" />
+
+              <div className="relative z-10 flex-1 flex flex-col items-center justify-center p-8 text-center mt-10">
+                <img src={getHighResImage(shareCardSong.thumbnail)} alt="cover" className="w-[200px] h-[200px] rounded-2xl shadow-2xl mb-8 object-cover border border-white/10" />
+                <h3 className="text-white font-black text-2xl leading-tight mb-2 drop-shadow-md">{shareCardSong.title}</h3>
+                <p className="text-white/70 font-bold text-sm mb-4">{shareCardSong.artist}</p>
+                <div className="w-full h-1 bg-white/20 rounded-full mt-4 overflow-hidden">
+                  <div className="w-1/2 h-full bg-[#8cd92b]"></div>
+                </div>
+              </div>
+
+              <div className="relative z-10 shrink-0 p-8 pt-0 flex flex-col items-center">
+                <div className="flex items-center gap-2 mb-2">
+                  <img src="/logo.png" alt="logo" className="w-8 h-8 rounded-lg" />
+                  <span className="text-white font-black text-xl italic tracking-tighter">ISAI</span>
+                </div>
+                <p className="text-white/40 text-[10px] font-bold uppercase tracking-widest">Listen exclusively on Play Infinity</p>
+              </div>
+            </div>
+
+            <button
+              onClick={handleDownloadShareCard}
+              className="mt-8 bg-gradient-to-r from-purple-500 to-[#8cd92b] text-black font-black text-lg py-4 px-10 rounded-full flex items-center gap-3 shadow-[0_10px_30px_rgba(140,217,43,0.3)] active:scale-95 transition-all"
+            >
+              <Camera size={24} /> Save to Gallery
+            </button>
+            <p className="text-white/50 text-[11px] font-bold mt-4">Downloads image so you can upload to WhatsApp/Insta</p>
+          </div>
+        )}
 
     </div>
   );
