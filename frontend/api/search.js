@@ -7,8 +7,7 @@ export default async function handler(req, res) {
             return res.status(400).json({ error: "Query is required" });
         }
 
-        // Append auto/music to get better song results
-        const r = await ytSearch(query + " official track audio");
+        const r = await ytSearch(query);
 
         const videos = r.videos
             .filter(v => {

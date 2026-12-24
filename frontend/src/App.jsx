@@ -7,6 +7,7 @@ import { filterSongs, hasWord, isLikelySameSong, normalizeTitleKey } from './son
 import { fetchLyrics } from './lyrics';
 import LyricsText from './LyricsText';
 import SearchBox from './SearchBox';
+import { detectMood, MOOD_LABELS } from './mood';
 import { toPng } from 'html-to-image';
 
 const AnimatedHeart = ({ isFavorite, onClick, className = '', size = 16 }) => {
@@ -114,10 +115,22 @@ const isAnirudhSong = (song) => hasWord(`${song.title} ${song.artist}`, 'anirudh
 
 // Throws on any failure, so callers never mistake an error for "no songs"
 const searchSongs = async (query) => {
-  const res = await fetch(`https://play-infinity.vercel.app/api/search?q=${encodeURIComponent(query)}`);
+  const res = await fetch(`/api/search?q=${encodeURIComponent(query)}`);
   if (!res.ok) throw new Error(`Search failed: ${res.status}`);
   const data = await res.json();
   return Array.isArray(data) ? data : (data.videos || []);
+};
+
+// Songs of a mood ("mood=sad") or similar to a song ("id=..."); a normal search if that is down
+const fetchMix = async (params, fallbackQuery) => {
+  try {
+    const res = await fetch(`/api/mix?${params}`);
+    if (!res.ok) throw new Error(`Mix failed: ${res.status}`);
+    return await res.json();
+  } catch (err) {
+    console.warn(err);
+    return searchSongs(fallbackQuery);
+  }
 };
 
 // Song id from a shared link (/?song=...), or null
@@ -162,6 +175,9 @@ export default function App() {
   const sessionPlayedIds = useRef(new Set());
   const playedTitlesRef = useRef([]);
   const searchIdRef = useRef(0);
+  const searchedQueryRef = useRef(''); // search that produced `songs`
+  const [queueMood, setQueueMood] = useState(null);
+  const queueIdRef = useRef(0); // changes when the user starts a new queue
   const openDirectorIdRef = useRef(null);
   // Stack of songs played — for the ⏮ Previous button to navigate back
   const playHistoryStack = useRef([]);
@@ -795,18 +811,14 @@ export default function App() {
   useEffect(() => {
     const fetchTrending = async () => {
       try {
-        const cached = sessionStorage.getItem('trendingSongs_v2');
+        const cached = sessionStorage.getItem('trendingSongs_v3');
         if (cached) {
           setTrendingSongs(JSON.parse(cached));
           return;
         }
-        // Fetch actual 2024-2025 trending Tamil film songs — strict exclusions
-        const trendingQuery = 'trending tamil songs 2024 2025 Anirudh Yuvan GV Prakash Sid Sriram -jukebox -mashup -nonstop -shorts -reels -status -interview -teaser -trailer -ringtone -whatsapp';
-        const songsList = filterSongs(await searchSongs(trendingQuery));
-
-        const shuffled = songsList.sort(() => 0.5 - Math.random()).slice(0, 20);
-        setTrendingSongs(shuffled);
-        if (shuffled.length > 0) sessionStorage.setItem('trendingSongs_v2', JSON.stringify(shuffled));
+        const hits = filterSongs(await fetchMix('mood=trending', 'latest tamil hit songs')).slice(0, 20);
+        setTrendingSongs(hits);
+        if (hits.length > 0) sessionStorage.setItem('trendingSongs_v3', JSON.stringify(hits));
       } catch (err) {
         console.error("Fetch trending error:", err);
         if (window.location.protocol.startsWith('http')) {
@@ -853,6 +865,7 @@ export default function App() {
       const results = filterSongs(await searchSongs(q + ' tamil song'), q);
       if (searchId !== searchIdRef.current) return; // a newer search has started
       setSongs(results);
+      searchedQueryRef.current = q;
       if (results.length === 0) showToast('No songs found', 'info');
     } catch (err) {
       console.error(err);
@@ -867,141 +880,18 @@ export default function App() {
     searchYoutube(null, text);
   };
 
-  const fetchQueue = async (song) => {
+  // mood: keep to songs of that mood; null: songs similar to this one
+  const fetchQueue = async (song, mood = null) => {
+    const queueId = queueIdRef.current;
     setIsFetchingQueue(true);
     try {
-      const currentSongTitle = (song.title || '').toLowerCase();
-      const searchLower = searchQuery.toLowerCase();
-      const combinedText = `${currentSongTitle} ${searchLower}`;
-
-      const kuthuWords = ['kuthu', 'dance', 'mass', 'folk', 'fast', 'dappankuthu', 'vaathi', 'verithanam', 'rowdy', 'aaluma', 'nakku', 'seena', 'appadi', 'boss', 'billa', 'villain', 'thala', 'thalapathy', 'rajini', 'rajinikanth', 'beast mode', 'goat'];
-      const loveWords = ['love', 'kadhal', 'romance', 'romantic', 'nee', 'yen', 'un', 'vaseegara', 'hosanna', 'munbe', 'minnale', 'kanave', 'kannam', 'kaadhal', 'priya', 'penne', 'love song', 'melody love', 'mannipaaya', 'yennai'];
-      const sadWords = ['sad', 'sogam', 'pain', 'broken', 'lonely', 'kanneer', 'feeling', 'missing', 'thirumbi', 'ninaivugal', 'oru naal', 'life', 'vaazhkai', 'irukkindren', 'illaiyae'];
-      const newWords = ['2024', '2025', '2023', 'new', 'latest', 'trending', 'recent', 'anirudh', 'gv prakash', 'sid sriram', 'beast', 'jailer', 'leo', 'amaran', 'vidaamuyarchi', 'goat'];
-      const oldWords = ['80s', '90s', 'classic', 'evergreen', 'ilayaraja', 'ilaiyaraaja', 'spb', 'janaki', 'swarnalatha', 'old', 'golden', 'roja', 'bombay', 'mani ratnam', 'rajkumar', 'sivaji'];
-      const devotionalWords = ['devotional', 'bhakti', 'murugan', 'amman', 'vinayagar', 'ayyappan', 'suprabhatam', 'kovil', 'god', 'prayer'];
-      const motivationalWords = ['motivational', 'motivation', 'workout', 'gym', 'inspire', 'inspiring', 'energetic', 'energy', 'power', 'powerful', 'hustle', 'grind', 'winner', 'success', 'champion', 'fighter', 'rise', 'beast', 'unstoppable', 'fire', 'sivakasi', 'vijay antony', 'theri bgm', 'mass bgm', 'theme'];
-
-      const matches = (words) => words.some(w => hasWord(combinedText, w));
-      const rawArtist = (song.artist || '').replace(/ - topic|vevo|official|music/gi, '').split(',')[0].trim();
-      const artist = rawArtist.length > 2 && rawArtist.toLowerCase() !== 'various artists' ? rawArtist : '';
-      const shuffleArr = (arr) => arr.sort(() => 0.5 - Math.random());
-
-      let fullQueryPool = [];
-
-      if (matches(motivationalWords)) {
-        fullQueryPool = shuffleArr([
-          'tamil motivational workout songs energetic audio',
-          'tamil mass BGM motivational songs audio',
-          'Anirudh motivational inspiring tamil songs audio',
-          'tamil gym workout energetic songs audio',
-          'Vijay mass inspiring songs tamil audio',
-          'Rajinikanth motivational theme songs audio',
-          'tamil fighter winner inspiring songs audio',
-          'GV Prakash energetic mass songs audio',
-          'Yuvan mass powerful theme songs audio',
-          'Ajith Kumar mass motivational songs audio',
-          'Dhanush powerful inspiring songs audio',
-          'tamil sports motivation song audio',
-          'Anirudh Vaathi Coming BGM mass songs',
-          'Harris Jayaraj mass energetic songs audio',
-          'Sivakarthikeyan motivational inspiring songs audio',
-          'tamil hustle grind motivational songs audio',
-        ]);
-      } else if (matches(devotionalWords)) {
-        fullQueryPool = shuffleArr([
-          'tamil devotional songs Murugan audio', 'SPB tamil devotional songs audio',
-          'tamil god songs Ayyappan Vinayagar audio', 'Veeramanidaasan devotional tamil songs',
-          'Unni Krishnan tamil devotional songs audio', 'Amman devotional tamil songs audio',
-          'Murugan padal tamil audio songs', 'Sivan padal tamil devotional audio',
-          'Ayyappan devotional songs SPB audio', 'Vinayagar songs tamil devotional audio',
-        ]);
-      } else if (matches(sadWords)) {
-        fullQueryPool = shuffleArr([
-          'tamil sad melody songs audio', 'tamil feeling songs broken heart audio',
-          'Harris Jayaraj sad melody tamil songs', 'Yuvan Shankar Raja sad songs tamil audio',
-          'AR Rahman emotional tamil songs audio', 'Sid Sriram emotional sad tamil songs',
-          'Anirudh sad melody tamil songs audio', 'GV Prakash sad tamil songs audio',
-          'Tamil sad love failure songs audio', 'Ilaiyaraaja sad melody tamil classic songs',
-          'Dhanush sad songs tamil audio', 'Yuvan sad Vallavan Yaaradi melody audio',
-          'AR Rahman Iruvar sad songs audio', 'Harris Jayaraj Vinnaithaandi sad melody',
-          'Tamil feeling night drive songs audio', 'Sid Sriram Nenjame sad songs audio',
-        ]);
-      } else if (matches(loveWords)) {
-        fullQueryPool = shuffleArr([
-          'tamil love melody romantic songs audio', 'Sid Sriram tamil love songs audio',
-          'AR Rahman romantic tamil songs audio', 'Harris Jayaraj love melody tamil songs',
-          'tamil kadhal melody songs Yuvan audio', 'Anirudh romantic songs audio',
-          'Dhanush love songs mass melody audio', 'Simbu love songs tamil audio melody',
-          'GV Prakash love melody songs audio', 'Yuvan love songs 7G Rainbow Colony audio',
-          'AR Rahman Mani Ratnam romantic songs', 'Harris Jayaraj Minnale love songs',
-          'Sid Sriram Kannaana Kanney love melody', 'Tamil melody love songs evening audio',
-          'Ilaiyaraaja love songs classic melody audio', 'Anirudh love songs 2024 audio',
-        ]);
-      } else if (matches(kuthuWords)) {
-        fullQueryPool = shuffleArr([
-          'tamil mass kuthu dance songs audio', 'Anirudh mass beat tamil songs audio',
-          'tamil folk kuthu songs audio', 'Devi Sri Prasad kuthu tamil songs audio',
-          'tamil party songs mass audio', 'Yuvan Shankar Raja mass songs audio',
-          'Rajinikanth Darbar Petta mass songs audio', 'Vijay mass songs Bigil Mersal audio',
-          'GV Prakash kuthu mass songs audio', 'Tamil item song mass kuthu audio',
-          'Anirudh Vaathi Coming mass songs', 'Dhanush folk kuthu mass audio',
-          'Beast Rolex mass songs Anirudh audio', 'Ajith Kumar mass theme songs audio',
-          'Tamil mass trending 2024 songs audio', 'Vijay Sethupathi fun folk audio',
-        ]);
-      } else if (matches(oldWords)) {
-        fullQueryPool = shuffleArr([
-          'Ilaiyaraaja evergreen 80s 90s tamil songs audio', 'SPB Janaki classic tamil melody songs',
-          'AR Rahman 90s Mani Ratnam tamil songs audio', 'Swarnalatha classic tamil songs audio',
-          'Deva classic Tamil hit songs audio', 'Ilaiyaraaja Moondram Pirai golden songs audio',
-          'SPB Chitra classic tamil melody audio', 'Vijay classic 90s Kadhal Virumbu audio',
-          'Rajinikanth 80s 90s classic songs audio', 'Kamal Haasan old classic songs audio',
-          'Ilaiyaraaja Nayagan Punnagai Mannan audio', 'MSV Tamil old classic songs audio',
-          'Tamil golden songs 70s 80s audio', 'TM Sounderarajan old hit songs audio',
-          'Ilaiyaraaja SPB duets classic audio', 'AR Rahman Roja Bombay classic audio',
-        ]);
-      } else if (matches(newWords)) {
-        fullQueryPool = shuffleArr([
-          'Anirudh 2024 tamil songs audio', 'Sid Sriram GV Prakash new tamil songs',
-          'Yuvan Anirudh latest tamil hit songs audio', 'Vijay Ajith 2024 tamil songs audio',
-          'new tamil songs 2025 trending audio', 'Anirudh Amaran Vidaamuyarchi songs 2024',
-          'Leo Jailer Beast new songs Tamil audio', 'GV Prakash 2024 new tamil songs audio',
-          'Anirudh 2025 upcoming tamil film songs', 'Dhanush new 2024 tamil songs audio',
-          'Sivakarthikeyan new 2024 songs audio', 'Rajinikanth Thalaivar 2025 songs audio',
-          'Tamil trending chart hits 2024 audio', 'Anirudh Sid Sriram new songs 2025',
-          'Tamil new mass melody 2024 audio', 'Yuvan 2024 new songs tamil film audio',
-        ]);
-      } else {
-        const titleWords = currentSongTitle
-          .replace(/[^a-z0-9 ]/g, ' ')
-          .split(' ')
-          .filter(w => w.length > 3 && !['song', 'songs', 'audio', 'video', 'tamil', 'official', 'full', 'lyrics'].includes(w))
-          .slice(0, 2).join(' ');
-        fullQueryPool = shuffleArr([
-          artist ? `${artist} tamil songs audio` : 'tamil hit songs audio',
-          titleWords ? `${titleWords} tamil songs audio` : 'tamil melody songs audio',
-          'Anirudh Yuvan GV Prakash tamil hit songs audio',
-          'AR Rahman Harris Jayaraj tamil melody songs audio',
-          'Sid Sriram new tamil songs audio',
-          'Dhanush Vijay Ajith tamil songs audio',
-          artist ? `${artist} best hit songs audio` : 'tamil love songs audio',
-          'Tamil trending hit songs 2024 audio',
-          'Tamil melody mass mix songs audio',
-          'GV Prakash Anirudh latest tamil songs audio',
-          'Yuvan mass melody tamil songs audio',
-          'Tamil film songs collection hit audio',
-          'Ilaiyaraaja classic AR Rahman modern tamil mix',
-          'Tamil superhit songs Anirudh Yuvan audio',
-        ]);
-      }
-
-      // Pick 3 random queries from the large pool (different every call)
-      const queryList = fullQueryPool.slice(0, 3);
-
-      const fetchResults = await Promise.allSettled(queryList.map(searchSongs));
-
-      let rawPool = fetchResults.flatMap(r => r.status === 'fulfilled' ? r.value : []);
-      rawPool = filterSongs(rawPool);
+      const candidates = mood
+        ? await fetchMix(`mood=${mood}`, `tamil ${mood} songs`)
+        : await fetchMix(`id=${song.id}`, `${song.artist} tamil songs`);
+      if (queueId !== queueIdRef.current) return; // the user started another song meanwhile
+      // Similar songs come closest first, so only mood lists are shuffled
+      if (mood) candidates.sort(() => 0.5 - Math.random());
+      const rawPool = filterSongs(candidates, mood ?? '');
 
       const seenIds = new Set([song.id]);
       if (currentSong) seenIds.add(currentSong.id);
@@ -1031,9 +921,8 @@ export default function App() {
         seenIds.add(s.id);
         if (titleKey) seenTitleKeys.add(titleKey);
         deduped.push(s);
+        if (deduped.length >= 40) break;
       }
-
-      const finalQueue = deduped.sort(() => 0.5 - Math.random()).slice(0, 40);
 
       setQueue(prevQueue => {
         const prevIds = new Set(prevQueue.map(s => s.id));
@@ -1045,7 +934,7 @@ export default function App() {
         if (currentSong) prevTitleKeys.add(normalizeTitleKey(currentSong.title || ''));
         prevTitleKeys.add(normalizeTitleKey(song.title || ''));
 
-        const newEntries = finalQueue.filter(s => {
+        const newEntries = deduped.filter(s => {
           if (prevIds.has(s.id)) return false;
           const tk = normalizeTitleKey(s.title || '');
           if (tk && prevTitleKeys.has(tk)) return false;
@@ -1060,7 +949,7 @@ export default function App() {
     } catch (err) {
       console.error('fetchQueue error:', err);
     } finally {
-      setIsFetchingQueue(false);
+      if (queueId === queueIdRef.current) setIsFetchingQueue(false);
     }
   };
 
@@ -1109,20 +998,32 @@ export default function App() {
       return [song, ...filtered].slice(0, 20);
     });
 
+    // A song picked from a mood search keeps that mood until the user picks something else.
+    // "kuthu" in the title counts too: similar songs of a dance hit are often Hindi or Telugu.
+    let mood = queueMood;
+    if (upcoming) mood = null;
+    else if (!fromQueue) {
+      const fromSearch = songs.some(s => s.id === song.id);
+      mood = (fromSearch && detectMood(searchedQueryRef.current)) || (hasWord(song.title, 'kuthu') ? 'kuthu' : null);
+    }
+    setQueueMood(mood);
+    if (!fromQueue) queueIdRef.current++;
+
     if (upcoming) {
       setQueue(upcoming);
+      setIsFetchingQueue(false);
       if (upcoming.length <= 5) fetchQueue(song);
     } else if (!fromQueue) {
       setQueue([]);
       localStorage.removeItem('savedQueue'); // Clear stale queue — fresh start each song
-      fetchQueue(song);
+      fetchQueue(song, mood);
     } else {
       setQueue(prev => prev.filter(s => s.id !== song.id));
       if (queue.length <= 5) {
-        fetchQueue(song);
+        fetchQueue(song, mood);
       }
     }
-  }, [currentSong, queue, isFetchingQueue, fallbackSongs]);
+  }, [currentSong, queue, queueMood, songs]);
 
   const playFromList = (list, index) => playSong(list[index], false, false, list.slice(index + 1));
 
@@ -2439,7 +2340,7 @@ export default function App() {
                 {queue.length > 0 && (
                   <div id="up-next" className="w-full max-w-[340px] mt-2 mb-8 text-left">
                     <div className="flex items-center justify-between text-[14px] font-bold text-white mb-4">
-                      <span className="bg-[#1a1a1a] px-4 py-1.5 rounded-full shadow-sm border border-[#262837] flex items-center gap-2">Up Next <List size={14} className="text-white" /></span>
+                      <span className="bg-[#1a1a1a] px-4 py-1.5 rounded-full shadow-sm border border-[#262837] flex items-center gap-2">Up Next {queueMood && `· ${MOOD_LABELS[queueMood]}`} <List size={14} className="text-white" /></span>
                       {isFetchingQueue && <div className="w-3 h-3 border-2 border-white border-t-transparent rounded-full animate-spin"></div>}
                     </div>
 
@@ -2695,7 +2596,7 @@ export default function App() {
                 <div>
                   <div className="flex items-center justify-between mb-4">
                     <h2 className="text-white font-bold text-base flex items-center gap-2">
-                      <List size={15} className="inline-block" style={{ color: dominantColor }} /> Up Next
+                      <List size={15} className="inline-block" style={{ color: dominantColor }} /> Up Next {queueMood && queue.length > 0 && `· ${MOOD_LABELS[queueMood]}`}
                     </h2>
                     {isFetchingQueue && (
                       <div className="w-3 h-3 border-2 border-t-transparent rounded-full animate-spin" style={{ borderColor: dominantColor, borderTopColor: 'transparent' }} />

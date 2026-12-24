@@ -1,5 +1,5 @@
 // YouTube's own search-box suggestions. Goes through our server because browsers may not call it directly.
-export const getSuggestions = async (query) => {
+const getSuggestions = async (query) => {
     // Tamil words alone bring recipes and home remedies; with "song" YouTube suggests songs
     const q = /\p{Script=Tamil}/u.test(query) ? `${query} song` : query;
     const params = new URLSearchParams({ client: "firefox", ds: "yt", hl: "en", gl: "IN", ie: "utf-8", oe: "utf-8", q });
