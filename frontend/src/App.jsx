@@ -6,6 +6,7 @@ import { formatTime } from './utils';
 import { filterSongs, hasWord, isLikelySameSong, normalizeTitleKey } from './songFilters';
 import { fetchLyrics } from './lyrics';
 import LyricsText from './LyricsText';
+import SearchBox from './SearchBox';
 import { toPng } from 'html-to-image';
 
 const AnimatedHeart = ({ isFavorite, onClick, className = '', size = 16 }) => {
@@ -859,6 +860,11 @@ export default function App() {
     } finally {
       if (searchId === searchIdRef.current) setLoading(false);
     }
+  };
+
+  const searchFor = (text) => {
+    setSearchQuery(text);
+    searchYoutube(null, text);
   };
 
   const fetchQueue = async (song) => {
@@ -2128,23 +2134,21 @@ export default function App() {
           {activeTab === 'Search' && (
             <div className="p-4 pt-10 flex flex-col h-full bg-[#121212] animate-fade-in animate-slide-up-premium">
               <h1 className="text-2xl font-bold text-white mb-4">Search</h1>
-              <form onSubmit={searchYoutube} className="mb-4 shrink-0">
-                <div className="relative">
-                  <input
-                    type="text"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Songs, artists, moods..."
-                    className="w-full bg-white text-black px-4 py-[12px] pl-10 pr-12 rounded-xl outline-none font-semibold text-base shadow-lg"
-                  />
+              <div className="mb-4 shrink-0">
+                <SearchBox
+                  value={searchQuery}
+                  onChange={setSearchQuery}
+                  onSearch={searchFor}
+                  inputClassName="w-full bg-white text-black px-4 py-[12px] pl-10 pr-12 rounded-xl outline-none font-semibold text-base shadow-lg"
+                >
                   <Search className="absolute left-3 top-3.5 text-[#121212]" size={18} />
                   {searchQuery && (
-                    <button type="button" onClick={() => { setSearchQuery(''); setSongs([]); }} className="absolute right-3 top-3.5 text-gray-400 p-0.5">
+                    <button type="button" aria-label="Clear search" onClick={() => { setSearchQuery(''); setSongs([]); }} className="absolute right-3 top-3.5 text-gray-400 p-0.5">
                       <X size={18} />
                     </button>
                   )}
-                </div>
-              </form>
+                </SearchBox>
+              </div>
 
               {/* Quick Genre Chips */}
               {songs.length === 0 && !loading && (
@@ -2639,19 +2643,16 @@ export default function App() {
             </div>
 
             {/* Search Bar — center/fill */}
-            <form onSubmit={searchYoutube} className="flex-1">
-              <div className="relative">
+            <div className="flex-1">
+              <SearchBox
+                value={searchQuery}
+                onChange={setSearchQuery}
+                onSearch={searchFor}
+                inputClassName="w-full bg-[#1a1c2a] pl-10 pr-4 py-2.5 rounded-xl outline-none text-white text-sm border border-[#262837] focus:border-[#3a3d52] transition-colors"
+              >
                 <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#4a4f62]" size={15} />
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Songs, artists, moods..."
-                  className="w-full bg-[#1a1c2a] pl-10 pr-4 py-2.5 rounded-xl outline-none text-white text-sm border border-[#262837] focus:border-[#3a3d52] transition-colors"
-                  style={{ outline: 'none' }}
-                />
-              </div>
-            </form>
+              </SearchBox>
+            </div>
 
             {/* Profile icon */}
             <button onClick={() => setActiveTab('Profile')} className="w-9 h-9 bg-[#1a1c2a] rounded-full flex items-center justify-center text-[#6b6f80] hover:text-white transition-all border border-[#262837] shrink-0">

@@ -49,6 +49,15 @@ export const filterSongs = (songs, query = '') => {
   });
 };
 
+const NON_SONG_WORDS = [
+  'movie', 'marriage', 'interview', 'news', 'trailer', 'teaser', 'drama', 'serial', 'speech', 'scene',
+  'comedy', 'reaction', 'review'
+];
+
+// Search-box suggestions: drops other languages and non-music ("vaathi movie", but not "vaathi movie songs")
+export const filterSuggestions = (suggestions) => suggestions.filter(text =>
+  isTamilSong({ title: text }) && (hasWord(text, 'song') || !NON_SONG_WORDS.some(w => hasWord(text, w))));
+
 const STOP_WORDS = new Set([
   'official', 'video', 'audio', 'lyric', 'lyrics', 'lyrical', 'song', 'songs', 'full', 'hd', '4k', 'version',
   'sad', 'mix', 'remix', 'slowed', 'reverb', 'topic', 'movie', 'film', 'tamil', 'telugu', 'hindi',

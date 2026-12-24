@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { filterSongs, isLikelySameSong, hasWord } from './songFilters.js';
+import { filterSongs, filterSuggestions, isLikelySameSong, hasWord } from './songFilters.js';
 
 test('different songs of one movie are not the same song', () => {
   for (const [a, b] of [
@@ -21,6 +21,13 @@ test('re-uploads of one song are the same song', () => {
     ['Mallapuram', 'Mallapur (Audio)'],
   ]) assert.equal(isLikelySameSong(a, b), true, `${a} <> ${b}`);
   assert.equal(isLikelySameSong('', 'Hukum'), false);
+});
+
+test('suggestions keep songs and drop movies, gossip and other languages', () => {
+  assert.deepEqual(
+    filterSuggestions(['vaathi coming', 'vaathi movie', 'vaathi movie songs', 'anirudh marriage', 'anirudh telugu songs', 'நெஞ்சுக்குள்ளே']),
+    ['vaathi coming', 'vaathi movie songs', 'நெஞ்சுக்குள்ளே']
+  );
 });
 
 test('blocked words match whole words only', () => {
