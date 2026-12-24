@@ -8,6 +8,7 @@ import { fetchLyrics } from './lyrics';
 import LyricsText from './LyricsText';
 import SearchBox from './SearchBox';
 import { detectMood, MOOD_LABELS } from './mood';
+import { addPlay, topHits } from './topHits';
 import { toPng } from 'html-to-image';
 
 const AnimatedHeart = ({ isFavorite, onClick, className = '', size = 16 }) => {
@@ -306,6 +307,20 @@ export default function App() {
   const [listenHistory, setListenHistory] = useState(() => {
     try { return JSON.parse(localStorage.getItem('listenHistory') || '[]'); } catch { return []; }
   });
+
+  // How often each song was heard, for "Your Top Hits"
+  const [songPlays, setSongPlays] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('songPlays'));
+      if (saved) return saved;
+    } catch { /* unreadable: start from the history below */ }
+    return listenHistory.map(s => ({ ...s, plays: 0 })); // not counted before: any song heard now ranks above these
+  });
+  const playCountedRef = useRef(true); // a song restored after reload is not counted again
+
+  useEffect(() => {
+    localStorage.setItem('songPlays', JSON.stringify(songPlays));
+  }, [songPlays]);
 
   // Lifetime play counts for the Profile page (listenHistory keeps only the last 50 songs)
   const [playStats, setPlayStats] = useState(() => {
@@ -728,11 +743,11 @@ export default function App() {
   // Update auto playlists
   useEffect(() => {
     setPlaylists(prev => prev.map(p => {
-      if (p.isAuto && p.name === 'Your Top Hits') return { ...p, songs: searchHistory.slice(0, 15) };
+      if (p.isAuto && p.name === 'Your Top Hits') return { ...p, songs: topHits(songPlays) };
       if (p.isAuto && p.name === 'Trending Vibes') return { ...p, songs: trendingSongs.slice(0, 15) };
       return p;
     }));
-  }, [searchHistory, trendingSongs]);
+  }, [songPlays, trendingSongs]);
 
   const toggleFavorite = (e, song) => {
     if (e) e.stopPropagation();
@@ -1093,6 +1108,12 @@ export default function App() {
   const handleProgress = (state) => {
     if (resumeAtRef.current > 0) return; // keep showing the restored position until playback starts
     setProgress(state.playedSeconds);
+    // Heard for 30 seconds = one play, so skipped songs do not count and repeats do
+    if (state.playedSeconds < 5) playCountedRef.current = false;
+    else if (state.playedSeconds >= 30 && !playCountedRef.current) {
+      playCountedRef.current = true;
+      setSongPlays(prev => addPlay(prev, currentSong));
+    }
   };
 
   const handleSeek = (e) => seekTo(parseFloat(e.target.value));
