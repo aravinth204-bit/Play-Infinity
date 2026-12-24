@@ -5,8 +5,8 @@
     "scope": "/",
     "display": "standalone",
     "display_override": ["standalone", "minimal-ui"],
-    "background_color": "#121212",
-    "theme_color": "#8cd92b",
+    "background_color": "#17101c",
+    "theme_color": "#17101c",
     "description": "Premium Tamil Music Streaming",
     "icons": [
         {

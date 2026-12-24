@@ -40,7 +40,7 @@ const toSong = (id, title, byline, length) => ({
     artist: byline.split(" • ")[0], // the rest is album, views, likes
     duration: length,
     durationSeconds: length.split(":").reduce((total, part) => total * 60 + Number(part), 0),
-    thumbnail: `https://i.ytimg.com/vi/${id}/hqdefault.jpg`,
+    thumbnail: `https://i.ytimg.com/vi/${id}/mqdefault.jpg`, // hqdefault has black bars
     url: `https://www.youtube.com/watch?v=${id}`,
 });
 

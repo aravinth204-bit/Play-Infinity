@@ -36,21 +36,41 @@ const AnimatedHeart = ({ isFavorite, onClick, className = '', size = 16 }) => {
     <div className={`relative inline-flex items-center justify-center cursor-pointer ${className}`} onClick={handleClick}>
       <Heart
         size={size}
-        fill={isFavorite ? '#8cd92b' : 'transparent'}
-        className={`${isFavorite ? 'text-[#8cd92b] drop-shadow-[0_0_8px_rgba(140,217,43,0.5)]' : 'text-gray-500 hover:text-white'} ${isPopping ? 'animate-pop' : ''} transition-all`}
+        fill={isFavorite ? 'var(--color-brand)' : 'transparent'}
+        className={`${isFavorite ? 'text-brand drop-shadow-[0_0_8px_rgba(140,217,43,0.5)]' : 'text-gray-500 hover:text-white'} ${isPopping ? 'animate-pop' : ''} transition-all`}
       />
       {particles.map(p => (
         <Heart
           key={p.id}
           size={size * 0.6}
-          fill="#8cd92b"
-          className="absolute text-[#8cd92b] pointer-events-none animate-float z-50"
+          fill="var(--color-brand)"
+          className="absolute text-brand pointer-events-none animate-float z-50"
           style={{ '--dx': p.dx, '--dy': p.dy }}
         />
       ))}
     </div>
   );
 };
+
+// Accent used until a song's own color is known. Same values as --color-brand in index.css.
+const BRAND_COLOR = window.matchMedia('(max-width: 767px)').matches ? '#ffb347' : '#8cd92b';
+
+// The key replays the pop animation each time the icon changes
+const PlayPauseIcon = ({ playing, size }) => playing
+  ? <Pause key="pause" size={size} fill="currentColor" className="icon-pop" />
+  : <Play key="play" size={size} fill="currentColor" className="icon-pop translate-x-[6%]" />;
+
+const NAV_TABS = ['Home', 'Search', 'Player', 'Profile']; // bottom menu; Player opens the full-screen player
+
+const SectionTitle = ({ children, onSeeAll }) => (
+  <div className="flex items-center justify-between mb-4">
+    <h2 className="flex items-center gap-2.5 text-lg font-bold text-white tracking-tight">
+      <span className="w-1 h-5 rounded-full bg-gradient-to-b from-brand to-accent" />
+      {children}
+    </h2>
+    {onSeeAll && <button onClick={onSeeAll} className="btn-soft h-9 px-4 rounded-full text-xs font-semibold text-brand">See all</button>}
+  </div>
+);
 
 const SkeletonRow = () => (
   <div className="flex items-center gap-3 p-2">
@@ -81,6 +101,19 @@ const Equalizer = ({ bars, playing, color, className, barClassName }) => (
   </div>
 );
 
+// Largest cover YouTube has. Many songs have no "maxres" one: YouTube then sends a grey 120px placeholder.
+const highResCover = (thumbnail = '') => {
+  const showSmaller = (e) => {
+    e.target.onerror = null;
+    e.target.src = thumbnail.replace(/(hq|sd)default\.jpg/i, 'mqdefault.jpg') || '/logo.png';
+  };
+  return {
+    src: thumbnail.replace(/(hq|mq|sd)default\.jpg/i, 'maxresdefault.jpg'),
+    onLoad: (e) => { if (e.target.naturalWidth === 120) showSmaller(e); },
+    onError: showSmaller,
+  };
+};
+
 const DesktopSongRow = React.memo(function DesktopSongRow({
   song,
   index,
@@ -91,19 +124,19 @@ const DesktopSongRow = React.memo(function DesktopSongRow({
   return (
     <div
       onClick={onSelect}
-      className="flex items-center gap-4 hover:bg-[#1a1c2a] p-3 rounded-2xl cursor-pointer transition-all border border-transparent hover:border-[#262837] group hover:scale-[1.01] active:scale-[0.99]"
+      className="flex items-center gap-4 max-md:gap-3 hover:bg-card p-3 max-md:p-2 rounded-2xl cursor-pointer transition-all border border-transparent hover:border-line group hover:scale-[1.01] active:scale-[0.99]"
     >
       {index != null && (
-        <span className="text-gray-500 font-bold text-sm w-6 text-center opacity-70 group-hover:text-[#8cd92b] transition-colors">{String(index + 1).padStart(2, '0')}</span>
+        <span className="text-gray-500 font-bold text-sm w-6 text-center opacity-70 group-hover:text-brand transition-colors">{String(index + 1).padStart(2, '0')}</span>
       )}
       <img src={song.thumbnail} alt={song.title} className="w-12 h-12 rounded-xl object-cover shadow-sm" />
-      <div className="flex-1 overflow-hidden pr-4">
+      <div className="flex-1 overflow-hidden md:pr-4">
         <h4 className="font-semibold text-white text-sm truncate">{song.title}</h4>
         <p className="text-xs text-gray-400 truncate mt-1">{song.artist}</p>
       </div>
-      <div className="text-xs text-gray-500 w-12 text-right mr-4">{formatTime(song.durationSeconds)}</div>
-      <AnimatedHeart size={16} isFavorite={isFavorite} onClick={onToggleFavorite} />
-      <div className="text-gray-500 hover:text-white transition-colors ml-4 mr-2"><MoreHorizontal size={16} /></div>
+      <div className="text-xs text-gray-500 max-md:text-white/60 md:w-12 text-right md:mr-4">{formatTime(song.durationSeconds)}</div>
+      <AnimatedHeart className="max-md:w-11 max-md:h-11" size={16} isFavorite={isFavorite} onClick={onToggleFavorite} />
+      <div className="max-md:hidden text-gray-500 hover:text-white transition-colors ml-4 mr-2"><MoreHorizontal size={16} /></div>
     </div>
   );
 });
@@ -285,7 +318,7 @@ export default function App() {
   };
 
   // FEATURE: Dynamic UI & Audio Visualizer
-  const [dominantColor, setDominantColor] = useState('#8cd92b');
+  const [dominantColor, setDominantColor] = useState(BRAND_COLOR);
 
   // FEATURE: Toast Notifications
   const [toasts, setToasts] = useState([]);
@@ -515,7 +548,7 @@ export default function App() {
     {
       id: 'trending_now',
       name: 'Trending Now',
-      color: 'from-[#8cd92b] to-[#22c7b5]',
+      color: 'from-[#ff8a3d] to-[#ff4d6d]',
       emoji: '🔥',
       subtitle: 'Current Hits',
       query: 'Anirudh tamil hit songs 2024 trending audio',
@@ -529,7 +562,7 @@ export default function App() {
     {
       id: '2k_kids',
       name: '2K Kids',
-      color: 'from-[#8cd92b] to-[#22c7b5]',
+      color: 'from-[#a855f7] to-[#ec4899]',
       emoji: '🎧',
       subtitle: 'After 2015',
       query: 'Anirudh Mersal Bigil tamil songs audio',
@@ -543,7 +576,7 @@ export default function App() {
     {
       id: '90s_hits',
       name: '90s Hits',
-      color: 'from-[#8cd92b] to-[#22c7b5]',
+      color: 'from-[#14b8a6] to-[#3b82f6]',
       emoji: '📼',
       subtitle: '1990 – 2015',
       query: 'AR Rahman 90s tamil songs Roja Bombay audio',
@@ -557,7 +590,7 @@ export default function App() {
     {
       id: '80s_classics',
       name: '80s Classics',
-      color: 'from-[#8cd92b] to-[#22c7b5]',
+      color: 'from-[#f59e0b] to-[#c2410c]',
       emoji: '📻',
       subtitle: 'Before 1990',
       query: 'Ilaiyaraaja classic 80s tamil songs audio',
@@ -694,21 +727,12 @@ export default function App() {
           // Hex, because callers append an alpha suffix like `${dominantColor}33`
           resolve('#' + [bestR, bestG, bestB].map(v => v.toString(16).padStart(2, '0')).join(''));
         } catch {
-          resolve('#8cd92b');
+          resolve(BRAND_COLOR);
         }
       };
-      img.onerror = () => resolve('#8cd92b');
+      img.onerror = () => resolve(BRAND_COLOR);
     });
   };
-
-  // ── PREMIUM: High-Res Album Art Helper ─────────────────────────────────────
-  const getHighResImage = (url) => {
-    if (!url) return '';
-    // YouTube thumbnails: replace hqdefault or mqdefault with maxresdefault for 4K/HD
-    return url.replace(/(hqdefault|mqdefault|sddefault)\.jpg/i, 'maxresdefault.jpg');
-  };
-
-
 
   // FEATURE: Offline detection
   useEffect(() => {
@@ -1044,10 +1068,10 @@ export default function App() {
 
   const listPlayButtons = (list) => list.length > 0 && (
     <div className="flex gap-3">
-      <button onClick={() => playFromList(list, 0)} className="flex items-center gap-2 px-5 py-2.5 rounded-full bg-[#8cd92b] text-black text-sm font-bold active:scale-95 transition-all">
+      <button onClick={() => playFromList(list, 0)} className="flex items-center gap-2 px-5 py-2.5 rounded-full btn-brand text-sm font-bold">
         <Play size={16} fill="currentColor" /> Play All
       </button>
-      <button onClick={() => playFromList([...list].sort(() => 0.5 - Math.random()), 0)} className="flex items-center gap-2 px-5 py-2.5 rounded-full bg-white/10 text-white text-sm font-bold active:scale-95 transition-all">
+      <button onClick={() => playFromList([...list].sort(() => 0.5 - Math.random()), 0)} className="flex items-center gap-2 px-5 py-2.5 rounded-full btn-soft text-white text-sm font-bold">
         <Shuffle size={16} /> Shuffle
       </button>
     </div>
@@ -1239,8 +1263,7 @@ export default function App() {
     // Make thumbnail URLs absolute (required for lock screen display on mobile)
     const toAbsolute = (url) => url.startsWith('http') ? url : `${window.location.origin}${url}`;
     const absThumb = toAbsolute(thumb);
-    // Use high-res YouTube thumbnail if available
-    const hiRes = absThumb.replace(/(hqdefault|mqdefault|sddefault)\.jpg/i, 'maxresdefault.jpg');
+    const hiRes = absThumb.replace(/(mq|sd)default\.jpg/i, 'hqdefault.jpg'); // the largest size every video has
     navigator.mediaSession.metadata = new MediaMetadata({
       title: currentSong.title || 'Unknown Title',
       artist: (currentSong.artist || 'Unknown Artist').replace(/ - Topic| VEVO/gi, ''),
@@ -1330,20 +1353,23 @@ export default function App() {
               onChange={(e) => setNewPlaylistName(e.target.value)}
               placeholder="New playlist name"
               aria-label="New playlist name"
-              className="flex-1 min-w-0 bg-[#121422] px-4 py-3 rounded-xl outline-none text-white text-sm border border-[#262837] focus:border-[#8cd92b]"
+              className="flex-1 min-w-0 bg-panel px-4 py-3 rounded-xl outline-none text-white text-sm border border-line focus:border-brand"
             />
-            <button type="submit" disabled={!newPlaylistName.trim()} className="px-4 rounded-xl bg-[#8cd92b] text-black text-sm font-bold disabled:opacity-40">Create</button>
+            <button type="submit" disabled={!newPlaylistName.trim()} className="px-4 rounded-xl bg-brand text-black text-sm font-bold disabled:opacity-40">Create</button>
           </form>
   );
 
   // Views used by both the mobile and the desktop layout
+  // Keeps the end of a list clear of the bottom menu and mini player
+  const mobileBottomSpace = `calc(${currentSong ? 12 : 8}rem + env(safe-area-inset-bottom))`;
+
   const sharedViews = (
     <>
           {/* DIRECTOR SONGS VIEW */}
           {activeTab === 'DirectorSongs' && selectedDirector && (
-            <div className="overflow-x-hidden min-h-screen bg-[#121212] animate-fade-in animate-slide-up-premium">
+            <div className="overflow-x-hidden min-h-screen bg-surface animate-fade-in animate-slide-up-premium">
               {/* Hero Header */}
-              <div className={`relative px-5 pt-12 pb-8 overflow-hidden`} style={{ background: `linear-gradient(160deg, ${dominantColor}55 0%, #121212 100%)` }}>
+              <div className={`relative px-5 pt-12 pb-8 overflow-hidden`} style={{ background: `linear-gradient(160deg, ${dominantColor}55 0%, var(--color-surface) 100%)` }}>
                 <div className={`absolute inset-0 bg-gradient-to-br ${selectedDirector.color} opacity-20`} />
                 <button onClick={() => setActiveTab('Home')} className="relative z-10 mb-5 w-11 h-11 bg-black/20 rounded-full flex items-center justify-center hover:bg-black/40 active:scale-95 transition-all">
                   <ArrowLeft size={18} className="text-white" />
@@ -1420,9 +1446,9 @@ export default function App() {
                       setRenameDraft(null);
                       setActiveTab('PlaylistDetails');
                     }}
-                    className="flex items-center gap-4 bg-[#1a1c2a] p-4 rounded-2xl cursor-pointer border border-[#262837]"
+                    className="flex items-center gap-4 bg-card p-4 rounded-2xl cursor-pointer border border-line"
                   >
-                    <div className="w-12 h-12 bg-[#262837] rounded-xl flex items-center justify-center text-[#8cd92b]">
+                    <div className="w-12 h-12 bg-line rounded-xl flex items-center justify-center text-brand">
                       <List size={24} />
                     </div>
                     <div className="flex-1">
@@ -1439,7 +1465,7 @@ export default function App() {
           {activeTab === 'PlaylistDetails' && currentViewPlaylist && (
             <div className="p-6 pt-10 h-full">
               <div className="flex items-center gap-4 mb-6">
-                <button onClick={() => setActiveTab('Playlists')} aria-label="Back" className="shrink-0 w-10 h-10 flex items-center justify-center bg-[#1a1c2a] rounded-full text-white">
+                <button onClick={() => setActiveTab('Playlists')} aria-label="Back" className="shrink-0 w-10 h-10 flex items-center justify-center bg-card rounded-full text-white">
                   <ArrowLeft size={18} />
                 </button>
                 {renameDraft === null ? (
@@ -1452,9 +1478,9 @@ export default function App() {
                       value={renameDraft}
                       onChange={(e) => setRenameDraft(e.target.value)}
                       aria-label="Playlist name"
-                      className="flex-1 min-w-0 bg-[#121422] px-4 py-2 rounded-xl outline-none text-white text-sm border border-[#262837] focus:border-[#8cd92b]"
+                      className="flex-1 min-w-0 bg-panel px-4 py-2 rounded-xl outline-none text-white text-sm border border-line focus:border-brand"
                     />
-                    <button type="submit" disabled={!renameDraft.trim()} className="px-4 rounded-xl bg-[#8cd92b] text-black text-sm font-bold disabled:opacity-40">Save</button>
+                    <button type="submit" disabled={!renameDraft.trim()} className="px-4 rounded-xl bg-brand text-black text-sm font-bold disabled:opacity-40">Save</button>
                   </form>
                 )}
                 {!currentViewPlaylist.isAuto && renameDraft === null && (
@@ -1470,7 +1496,7 @@ export default function App() {
                   <p className="text-white/50 text-sm text-center py-10">No songs yet. Use "Add to Playlist" in a song's ⋮ menu.</p>
                 )}
                 {currentViewPlaylist.songs.map((song, idx) => (
-                  <div key={song.id} onClick={() => playFromList(currentViewPlaylist.songs, idx)} className="flex items-center gap-3 bg-[#1a1c2a] p-3 rounded-2xl cursor-pointer border border-[#262837]">
+                  <div key={song.id} onClick={() => playFromList(currentViewPlaylist.songs, idx)} className="flex items-center gap-3 bg-card p-3 rounded-2xl cursor-pointer border border-line">
                     <img src={song.thumbnail} alt="" className="w-12 h-12 rounded-xl object-cover" />
                     <div className="flex-1 overflow-hidden">
                       <h4 className="font-semibold text-white text-sm truncate">{song.title}</h4>
@@ -1486,10 +1512,10 @@ export default function App() {
           )}
           {/* PROFILE (LISTENING STATS) VIEW */}
           {activeTab === 'Profile' && (
-            <div className="p-6 pt-12 h-full bg-[#121212] overflow-y-auto no-scrollbar">
+            <div className="p-6 pt-12 h-full bg-surface overflow-y-auto no-scrollbar">
               <div className="text-center mb-10">
-                <div className="w-24 h-24 rounded-full bg-gradient-to-br from-[#8cd92b] to-[#22c7b5] mx-auto p-1 mb-4 shadow-[0_0_30px_rgba(140,217,43,0.3)]">
-                  <img src="/logo.png" className="w-full h-full rounded-full border-4 border-[#121212] object-cover" alt="User" />
+                <div className="w-24 h-24 rounded-full bg-gradient-to-br from-brand to-accent mx-auto p-1 mb-4 shadow-xl">
+                  <img src="/logo.png" className="w-full h-full rounded-full border-4 border-surface object-cover" alt="User" />
                 </div>
                 <h2 className="text-2xl font-black text-white">Music Lover</h2>
                 <p className="text-white/50 text-sm font-bold mt-1">ISAI Premium User</p>
@@ -1497,13 +1523,13 @@ export default function App() {
 
               <h3 className="text-lg font-black text-white mb-4">Your Listening Stats 📊</h3>
               <div className="grid grid-cols-2 gap-4 mb-8">
-                <div className="bg-[#1a1c2a] p-5 rounded-3xl border border-white/5">
-                  <Headphones size={24} className="text-[#8cd92b] mb-3" />
+                <div className="bg-card p-5 rounded-3xl border border-white/5">
+                  <Headphones size={24} className="text-brand mb-3" />
                   <p className="text-white text-3xl font-black">{playStats.total}</p>
                   <p className="text-white/40 text-[11px] font-bold uppercase tracking-wider mt-1">Total Streams</p>
                 </div>
-                <div className="bg-[#1a1c2a] p-5 rounded-3xl border border-white/5">
-                  <Clock size={24} className="text-[#22c7b5] mb-3" />
+                <div className="bg-card p-5 rounded-3xl border border-white/5">
+                  <Clock size={24} className="text-accent mb-3" />
                   <p className="text-white text-3xl font-black">
                     {Math.floor(totalListeningSeconds / 3600)}h {Math.floor((totalListeningSeconds % 3600) / 60)}m
                   </p>
@@ -1519,8 +1545,8 @@ export default function App() {
                 ].map(({ emoji, name, count, goal, text }) => {
                   const unlocked = count >= goal;
                   return (
-                    <div key={name} className={`flex items-center gap-4 bg-[#1a1c2a] p-4 rounded-2xl border ${unlocked ? 'border-[#8cd92b]/30 shadow-[0_5px_20px_rgba(140,217,43,0.1)]' : 'border-white/5'}`}>
-                      <div className={`w-12 h-12 rounded-xl flex items-center justify-center text-2xl ${unlocked ? 'bg-[#8cd92b]/20' : 'bg-white/5 opacity-50'}`}>{emoji}</div>
+                    <div key={name} className={`flex items-center gap-4 bg-card p-4 rounded-2xl border ${unlocked ? 'border-brand/30 shadow-[0_5px_20px_rgba(140,217,43,0.1)]' : 'border-white/5'}`}>
+                      <div className={`w-12 h-12 rounded-xl flex items-center justify-center text-2xl ${unlocked ? 'bg-brand/20' : 'bg-white/5 opacity-50'}`}>{emoji}</div>
                       <div>
                         <h4 className={`text-white font-bold ${unlocked ? '' : 'opacity-50'}`}>{name}{unlocked ? '' : ' (Locked)'}</h4>
                         <p className="text-white/50 text-xs mt-0.5">{text} {Math.min(count, goal)}/{goal}</p>
@@ -1575,7 +1601,7 @@ export default function App() {
       )}
 
       {/* App Container - Mobile Layout (Premium Dark Theme) */}
-      <div className="w-full h-[100dvh] max-w-[450px] bg-black shadow-2xl relative overflow-hidden flex flex-col md:hidden text-white/70">
+      <div className="w-full h-[100dvh] max-w-[450px] bg-surface shadow-2xl relative overflow-hidden flex flex-col md:hidden text-white/70">
 
         {/* Offline Banner */}
         {!isOnline && (
@@ -1588,35 +1614,38 @@ export default function App() {
         {/* Mobile Main Content Area */}
         <div
           className="flex-1 overflow-y-auto no-scrollbar overscroll-contain scroll-smooth"
-          style={{ paddingBottom: currentSong ? 'calc(12rem + env(safe-area-inset-bottom))' : 'calc(8rem + env(safe-area-inset-bottom))' }}
+          style={{ paddingBottom: activeTab === 'Search' ? 0 : mobileBottomSpace }} // the search list scrolls by itself
         >
           {/* HOME VIEW */}
           {activeTab === 'Home' && (() => {
             const hour = new Date().getHours();
             const greeting = hour < 12 ? 'Good Morning ☀️' : hour < 17 ? 'Good Afternoon 🌤️' : hour < 21 ? 'Good Evening 🌆' : 'Good Night 🌙';
+            const playFeatured = () => {
+              if (currentSong) setIsPlayerExpanded(true);
+              else if (trendingSongs.length > 0) playFromList(trendingSongs, 0);
+              else setActiveTab('Search');
+            };
             return (
               <div className="overflow-x-hidden animate-fade-in">
                 {/* Editorial Hero Header */}
-                <div className="relative px-6 pt-12 pb-10 overflow-hidden mesh-gradient">
-                  <div className="absolute inset-0 bg-black/20" />
-
+                <div className="relative px-6 pt-12 pb-6 overflow-hidden mesh-gradient">
                   {/* Top Bar */}
-                  <div className="flex items-center justify-between mb-8 relative z-10">
+                  <div className="flex items-center justify-between mb-7 relative z-10">
                     <div className="flex items-center gap-3">
                       <div className="relative">
                         <img src="/logo.png" alt="Logo" className="w-12 h-12 rounded-[18px] shadow-2xl border border-white/10" />
-                        {isPlaying && <span className="absolute -top-1 -right-1 w-3.5 h-3.5 bg-[#8cd92b] rounded-full border-[3px] border-black animate-pulse" />}
+                        {isPlaying && <span className="absolute -top-1 -right-1 w-3.5 h-3.5 bg-brand rounded-full border-[3px] border-black animate-pulse" />}
                       </div>
                       <div>
-                        <p className="text-white/40 text-[10px] font-bold uppercase tracking-[2px]">{greeting}</p>
-                        <h1 className="text-2xl font-black tracking-tighter text-white">ISAI <span className="text-[#8cd92b]">இசை</span></h1>
+                        <p className="text-white/70 text-[13px] font-medium">{greeting}</p>
+                        <h1 className="text-2xl font-black tracking-tight text-white">ISAI <span className="text-gradient">இசை</span></h1>
                       </div>
                     </div>
                     <div className="flex gap-2.5">
-                      <button onClick={() => setActiveTab('Search')} className="w-11 h-11 glass flex items-center justify-center rounded-2xl active:scale-95 transition-all">
+                      <button onClick={() => setActiveTab('Search')} aria-label="Search" className="w-11 h-11 btn-soft flex items-center justify-center rounded-full">
                         <Search size={20} className="text-white" />
                       </button>
-                      <button onClick={() => setActiveTab('Profile')} className="w-11 h-11 glass flex items-center justify-center rounded-2xl active:scale-95 transition-all">
+                      <button onClick={() => setActiveTab('Profile')} aria-label="Profile" className="w-11 h-11 btn-soft flex items-center justify-center rounded-full">
                         <User size={20} className="text-white" />
                       </button>
                     </div>
@@ -1624,20 +1653,17 @@ export default function App() {
 
                   {/* Featured / Now Playing Spotlight Card */}
                   <div className="relative z-10 animate-slide-up-premium">
-                    <h2 className="text-xs font-black text-[#8cd92b] uppercase tracking-[3px] mb-3">
-                      {currentSong ? 'NOW PLAYING' : 'Featured Playlist'}
-                    </h2>
                     <div 
-                      onClick={() => currentSong ? setIsPlayerExpanded(true) : setActiveTab('Search')} 
-                      className="bg-gradient-to-br from-white/10 to-transparent backdrop-blur-md rounded-[32px] p-6 border border-white/10 shadow-2xl group cursor-pointer active:scale-[0.98] transition-all overflow-hidden relative"
+                      onClick={playFeatured}
+                      className="bg-gradient-to-br from-white/15 to-white/[0.03] rounded-[28px] p-4 border border-white/10 shadow-2xl group cursor-pointer active:scale-[0.98] transition-all overflow-hidden relative"
                     >
                       {/* Dynamic Background Glow */}
                       <div 
                         className="absolute -right-8 -bottom-8 w-40 h-40 rounded-full blur-[60px] opacity-20 pointer-events-none transition-colors duration-1000" 
-                        style={{ backgroundColor: currentSong ? dominantColor : '#8cd92b' }}
+                        style={{ backgroundColor: dominantColor }}
                       />
                       
-                      <div className="flex items-center gap-5 relative z-10">
+                      <div className="flex items-center gap-4 relative z-10">
                         <div className="w-24 h-24 rounded-2xl overflow-hidden shadow-2xl shrink-0 border border-white/10">
                           <img 
                             src={currentSong ? currentSong.thumbnail : (trendingSongs[0]?.thumbnail || "/logo.png")} 
@@ -1646,42 +1672,30 @@ export default function App() {
                           />
                         </div>
                         <div className="flex-1 overflow-hidden">
-                          <h3 className="text-xl font-black text-white leading-tight mb-2 truncate">
-                            {currentSong ? cleanTitle(currentSong.title) : <>Tamil Hits <br /> 2025</>}
+                          <h3 className="text-lg font-bold text-white leading-tight truncate">
+                            {currentSong ? cleanTitle(currentSong.title) : 'Tamil Hits'}
                           </h3>
-                          <div className="flex items-center gap-2">
-                            <span 
-                              className="px-2.5 py-1 text-[10px] font-black rounded-lg transition-colors"
-                              style={{ 
-                                backgroundColor: currentSong ? `${dominantColor}33` : '#8cd92b33', 
-                                color: currentSong ? dominantColor : '#8cd92b' 
-                              }}
-                            >
-                              {currentSong ? 'PLAYING NOW' : 'TRENDING'}
-                            </span>
-                            <span className="text-white/50 text-xs font-bold truncate">
-                              {currentSong ? currentSong.artist?.replace(/ - Topic| VEVO/gi, '') : 'Listen Now'}
-                            </span>
-                          </div>
+                          <p className="text-white/70 text-[13px] truncate mt-0.5 mb-2">
+                            {currentSong ? currentSong.artist?.replace(/ - Topic| VEVO/gi, '') : 'Latest songs'}
+                          </p>
+                          <span className="inline-block px-2.5 py-1 text-[11px] font-bold rounded-full text-brand bg-brand/15">
+                            {!currentSong ? 'Trending' : isPlaying ? 'Now playing' : 'Paused'}
+                          </span>
                         </div>
-                        <div 
-                          onClick={(e) => {
-                            if (currentSong) {
-                              e.stopPropagation();
-                              togglePlay();
-                            }
-                          }}
-                          className="w-12 h-12 rounded-full bg-white text-black flex items-center justify-center shrink-0 shadow-xl group-hover:scale-110 transition-transform active:scale-90"
+                        <button
+                          onClick={(e) => { e.stopPropagation(); if (currentSong) togglePlay(); else playFeatured(); }}
+                          aria-label={isPlaying ? 'Pause' : 'Play'}
+                          className="w-14 h-14 rounded-full btn-brand flex items-center justify-center shrink-0"
                         >
-                          {isPlaying && currentSong ? <Pause size={22} fill="black" /> : <Play size={22} fill="black" className="ml-1" />}
-                        </div>
+                          <PlayPauseIcon playing={isPlaying && currentSong} size={24} />
+                        </button>
                       </div>
                     </div>
                   </div>
                 </div>
 
                 {/* Interactive Category Chips */}
-                <div className="px-6 mt-6 overflow-x-auto flex gap-3 no-scrollbar pb-2">
+                <div className="px-6 pt-1 overflow-x-auto flex gap-2.5 no-scrollbar pb-3">
                   {['All', '90s Hits', 'Anirudh', 'AR Rahman', 'Romantic', 'Dance', 'Harris Jayaraj', 'Melody', '80s Classic'].map((cat) => (
                     <button
                       key={cat}
@@ -1694,62 +1708,38 @@ export default function App() {
                           setSearchQuery('');
                         }
                       }}
-                      className={`px-5 py-2.5 rounded-2xl text-[11px] font-black tracking-widest whitespace-nowrap transition-all border ${activeCategory === cat ? 'bg-[#8cd92b] text-black border-[#8cd92b] shadow-[0_8px_20px_rgba(140,217,43,0.3)]' : 'glass border-white/10 text-white/40'}`}
+                      className={`h-11 px-5 rounded-full text-sm font-semibold whitespace-nowrap ${activeCategory === cat ? 'btn-brand' : 'btn-soft text-white/80'}`}
                     >
-                      {cat.toUpperCase()}
+                      {cat}
                     </button>
                   ))}
                 </div>
 
                 {/* Quick Access Grid */}
-                <div className="px-6 mt-8">
-                  <div className="grid grid-cols-2 gap-3 mb-8">
+                <div className="px-6 mt-4 stagger">
+                  <div className="grid grid-cols-2 gap-3 mb-9">
                     {[
-                      { label: 'Liked Songs', icon: <Heart size={20} fill="#8cd92b" stroke="#8cd92b" />, action: () => setActiveTab('Favorites'), count: `${favorites.length} TRACKS` },
-                      { label: 'History', icon: <History size={20} className="text-[#22c7b5]" />, action: () => setActiveTab('History'), count: `${listenHistory.length} RECENT` },
-                      { label: 'Playlists', icon: <List size={20} className="text-[#8cd92b]" />, action: () => setActiveTab('Playlists'), count: `${playlists.length} LISTS` },
-                      { label: 'Discover', icon: <Search size={20} className="text-[#22c7b5]" />, action: () => setActiveTab('Search'), count: 'NEW MUSIC' },
-                    ].map((item, i) => (
-                      <div key={i} onClick={item.action} className="glass-card rounded-[24px] p-4 flex flex-col justify-between h-28 cursor-pointer shadow-lg active:scale-95 transition-all">
-                        <div className="w-10 h-10 glass rounded-xl flex items-center justify-center shrink-0">
-                          {item.icon}
-                        </div>
-                        <div>
-                          <p className="text-white text-sm font-black tracking-tight">{item.label}</p>
-                          <p className="text-white/30 text-[9px] font-bold tracking-widest">{item.count}</p>
-                        </div>
-                      </div>
+                      { label: 'Liked Songs', icon: <Heart size={20} strokeWidth={2.4} />, tab: 'Favorites', count: `${favorites.length} songs`, color: 'from-[#ff7a8a] to-[#ff4d6d]' },
+                      { label: 'History', icon: <History size={20} strokeWidth={2.4} />, tab: 'History', count: `${listenHistory.length} recent`, color: 'from-[#2dd4bf] to-[#0ea5b7]' },
+                      { label: 'Playlists', icon: <List size={20} strokeWidth={2.4} />, tab: 'Playlists', count: `${playlists.length} lists`, color: 'from-[#b388ff] to-[#8b5cf6]' },
+                      { label: 'Discover', icon: <Search size={20} strokeWidth={2.4} />, tab: 'Search', count: 'New music', color: 'from-[#ffc65c] to-[#ff8a3d]' },
+                    ].map(({ label, icon, tab, count, color }) => (
+                      <button key={tab} onClick={() => setActiveTab(tab)} className="btn-soft rounded-[20px] p-3 flex items-center gap-3 text-left">
+                        <span className={`w-11 h-11 rounded-[14px] bg-gradient-to-br ${color} flex items-center justify-center shrink-0 text-white shadow-lg`}>
+                          {icon}
+                        </span>
+                        <span className="min-w-0">
+                          <span className="block text-white text-sm font-semibold truncate">{label}</span>
+                          <span className="block text-white/60 text-xs">{count}</span>
+                        </span>
+                      </button>
                     ))}
                   </div>
 
-                  {/* Currently Playing Card (Collapsible style) */}
-                  {currentSong && (
-                    <div onClick={() => setIsPlayerExpanded(true)} className="mb-10 animate-fade-in">
-                      <h2 className="text-[10px] font-black text-white/40 uppercase tracking-[3px] mb-4">Jump Back In</h2>
-                      <div className="glass-card rounded-[28px] p-4 flex items-center gap-4 relative overflow-hidden group">
-                        <div className="absolute inset-0 bg-gradient-to-r from-[#8cd92b]/10 to-transparent pointer-events-none" />
-                        <div className="w-16 h-16 rounded-[20px] overflow-hidden shadow-2xl shrink-0 group-active:scale-90 transition-transform">
-                          <img src={currentSong.thumbnail} className="w-full h-full object-cover" alt="" />
-                        </div>
-                        <div className="flex-1 overflow-hidden pr-2">
-                          <p className="text-[#8cd92b] text-[9px] font-black uppercase tracking-widest leading-none mb-1">STILL PLAYING</p>
-                          <h4 className="text-white text-sm font-bold truncate">{cleanTitle(currentSong.title)}</h4>
-                          <p className="text-white/40 text-xs truncate mt-0.5">{currentSong.artist}</p>
-                        </div>
-                        <div className="w-10 h-10 glass rounded-full flex items-center justify-center group-active:scale-90 transition-transform">
-                          <Play size={18} fill="white" className="text-white ml-0.5" />
-                        </div>
-                      </div>
-                    </div>
-                  )}
-
                   {/* 🎬 Music Directors */}
                   <div className="mb-10">
-                    <div className="flex items-center justify-between px-2 mb-5">
-                      <h2 className="text-lg font-black text-white tracking-tight">🎬 Music Directors</h2>
-                      <span className="text-[10px] text-[#8cd92b] font-black uppercase tracking-widest bg-[#8cd92b]/10 px-2.5 py-1 rounded-full">Explore</span>
-                    </div>
-                    <div className="flex overflow-x-auto gap-4 no-scrollbar pb-2 px-1">
+                    <SectionTitle>Music Directors</SectionTitle>
+                    <div className="flex overflow-x-auto gap-4 no-scrollbar pb-2 -mx-6 px-6">
                       {MUSIC_DIRECTORS.map((director) => (
                         <div
                           key={director.id}
@@ -1757,7 +1747,7 @@ export default function App() {
                           className="flex flex-col items-center gap-3 shrink-0 active:scale-95 transition-all group cursor-pointer"
                         >
                           <div
-                            className="relative w-28 h-28 rounded-[36px] overflow-hidden shadow-xl transition-all group-active:scale-90"
+                            className="relative w-24 h-24 rounded-full overflow-hidden shadow-xl transition-all group-active:scale-90"
                             style={{ border: `2px solid ${director.accentColor}55` }}
                           >
                             <img
@@ -1767,15 +1757,13 @@ export default function App() {
                               onError={(e) => { e.target.style.display = "none"; }}
                             />
                             <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/10 to-transparent" />
-                            <span className="absolute bottom-1 right-1 text-sm drop-shadow-lg leading-none">{director.emoji}</span>
                             <div
-                              className="absolute inset-0 rounded-[34px] opacity-0 group-hover:opacity-100 transition-opacity duration-300"
+                              className="absolute inset-0 rounded-full opacity-0 group-hover:opacity-100 transition-opacity duration-300"
                               style={{ boxShadow: `inset 0 0 0 2px ${director.accentColor}` }}
                             />
                           </div>
                           <span
-                            className="text-white text-[12px] font-black text-center leading-tight w-28 truncate px-1"
-                            style={{ textShadow: `0 0 10px ${director.accentColor}88` }}
+                            className="text-white/90 text-[13px] font-semibold text-center leading-tight w-24 truncate"
                           >
                             {director.name}
                           </span>
@@ -1786,24 +1774,21 @@ export default function App() {
 
                   {/* 🕰️ Era Collections */}
                   <div className="mb-10">
-                    <div className="flex items-center justify-between px-2 mb-5">
-                      <h2 className="text-lg font-black text-white tracking-tight">🕰️ Time Travel</h2>
-                      <span className="text-[10px] text-white/30 font-black uppercase tracking-widest">Era Magic</span>
-                    </div>
-                    <div className="flex overflow-x-auto gap-4 no-scrollbar pb-2 px-1">
+                    <SectionTitle>Time Travel</SectionTitle>
+                    <div className="flex overflow-x-auto gap-4 no-scrollbar pb-2 -mx-6 px-6">
                       {ERA_COLLECTIONS.map((era) => (
                         <div
                           key={era.id}
                           onClick={() => fetchDirectorSongs(era)}
-                          className="flex-shrink-0 w-44 h-24 rounded-[30px] relative overflow-hidden cursor-pointer active:scale-95 transition-all shadow-2xl group border border-white/10"
+                          className="flex-shrink-0 w-44 h-28 rounded-[24px] relative overflow-hidden cursor-pointer active:scale-95 transition-all shadow-2xl group border border-white/10"
                         >
                           <div className={`absolute inset-0 bg-gradient-to-br ${era.color} opacity-90`} />
-                          <div className="absolute inset-0 bg-black/20" />
-                          <div className="absolute inset-0 p-5 flex flex-col justify-between">
+                          <div className="absolute inset-0 bg-black/10" />
+                          <div className="absolute inset-0 p-4 flex flex-col justify-between">
                             <span className="text-2xl drop-shadow-2xl group-active:scale-125 transition-transform">{era.emoji}</span>
                             <div>
-                              <h3 className="text-white font-black text-base italic leading-none">{era.name}</h3>
-                              <p className="text-white/70 text-[9px] font-black uppercase tracking-widest mt-1">{era.subtitle}</p>
+                              <h3 className="text-white font-bold text-base leading-none">{era.name}</h3>
+                              <p className="text-white/90 text-xs font-medium mt-1">{era.subtitle}</p>
                             </div>
                           </div>
                         </div>
@@ -1814,11 +1799,8 @@ export default function App() {
                   {/* Jump Back In */}
                   {(searchHistory.length > 0 || listenHistory.length > 0) && (
                     <div className="mb-6">
-                      <div className="flex items-center justify-between mb-3">
-                        <h2 className="text-base font-bold text-white">Jump Back In</h2>
-                        <button onClick={() => setActiveTab('History')} className="text-[10px] text-[#8cd92b] font-bold uppercase tracking-wider">See all</button>
-                      </div>
-                      <div className="flex overflow-x-auto gap-3 no-scrollbar pb-2">
+                      <SectionTitle onSeeAll={() => setActiveTab('History')}>Jump Back In</SectionTitle>
+                      <div className="flex overflow-x-auto gap-3 no-scrollbar pb-2 -mx-6 px-6">
                         {(listenHistory.length > 0 ? listenHistory : searchHistory).slice(0, 8).map((song, i) => (
                           <div key={`jump-${i}`} onClick={() => playSong(song)} className="flex flex-col w-[110px] shrink-0 cursor-pointer group active:scale-95 transition-all">
                             <div className="relative w-[110px] h-[110px] mb-2 rounded-2xl overflow-hidden shadow-lg">
@@ -1830,8 +1812,8 @@ export default function App() {
                               )}
                               <div className="absolute inset-0 bg-gradient-to-t from-black/40 via-transparent to-transparent" />
                             </div>
-                            <span className="text-white text-[11px] font-semibold truncate leading-tight">{cleanTitle(song.title)}</span>
-                            <span className="text-white/40 text-[10px] truncate mt-0.5">{song.artist?.replace(/ - Topic| VEVO/gi, '')}</span>
+                            <span className="text-white text-[13px] font-semibold truncate leading-tight">{cleanTitle(song.title)}</span>
+                            <span className="text-white/60 text-xs truncate mt-0.5">{song.artist?.replace(/ - Topic| VEVO/gi, '')}</span>
                           </div>
                         ))}
                       </div>
@@ -1844,18 +1826,15 @@ export default function App() {
                     const recentTitle = (listenHistory[0]?.title || '').toLowerCase();
                     const isLove = /love|kadhal|romantic|melody|vaseegara|nenjukkul|hosanna|un perai/.test(recentTitle);
                     const isKuthu = /kuthu|mass|dance|rowdy|vaathi|verithanam|appadi/.test(recentTitle);
-                    const suggestedLabel = isLove ? '❤️ More Love Songs' : isKuthu ? '🔥 More Kuthu Bangers' : '🎵 Suggested For You';
+                    const suggestedLabel = isLove ? 'More Love Songs' : isKuthu ? 'More Kuthu Bangers' : 'Picked For You';
                     // Filter trending that don't overlap with listenHistory
                     const playedIds = new Set(listenHistory.map(s => s.id));
                     const suggested = trendingSongs.filter(s => !playedIds.has(s.id)).slice(0, 10);
                     if (suggested.length < 3) return null;
                     return (
                       <div className="mb-6">
-                        <div className="flex items-center justify-between mb-3">
-                          <h2 className="text-base font-bold text-white">{suggestedLabel}</h2>
-                          <span className="text-[10px] text-white/30 font-semibold">Tamil Only</span>
-                        </div>
-                        <div className="flex overflow-x-auto gap-3 no-scrollbar pb-2">
+                        <SectionTitle>{suggestedLabel}</SectionTitle>
+                        <div className="flex overflow-x-auto gap-3 no-scrollbar pb-2 -mx-6 px-6">
                           {suggested.map((song, i) => (
                             <div key={`sug-${i}`} onClick={() => playSong(song)} className="flex flex-col w-[130px] shrink-0 cursor-pointer group active:scale-95 transition-all">
                               <div className="relative w-[130px] h-[130px] mb-2 rounded-2xl overflow-hidden shadow-lg">
@@ -1869,8 +1848,8 @@ export default function App() {
                                 )}
                                 <div className="absolute inset-0 bg-gradient-to-t from-black/50 via-transparent to-transparent" />
                               </div>
-                              <span className="text-white text-[11px] font-semibold truncate leading-tight">{cleanTitle(song.title)}</span>
-                              <span className="text-white/40 text-[10px] truncate mt-0.5">{song.artist?.replace(/ - Topic| VEVO/gi, '')}</span>
+                              <span className="text-white text-[13px] font-semibold truncate leading-tight">{cleanTitle(song.title)}</span>
+                              <span className="text-white/60 text-xs truncate mt-0.5">{song.artist?.replace(/ - Topic| VEVO/gi, '')}</span>
                             </div>
                           ))}
                         </div>
@@ -1882,11 +1861,8 @@ export default function App() {
                   {/* Trending Now */}
                   {trendingSongs.length > 0 && (
                     <div className="mb-6">
-                      <div className="flex items-center justify-between mb-3">
-                        <h2 className="text-base font-bold text-white">🔥 Trending Now</h2>
-                        <span className="text-[10px] text-white/30 font-semibold">Tamil Hits</span>
-                      </div>
-                      <div className="flex overflow-x-auto gap-3 no-scrollbar pb-2">
+                      <SectionTitle>Trending Now</SectionTitle>
+                      <div className="flex overflow-x-auto gap-3 no-scrollbar pb-2 -mx-6 px-6">
                         {trendingSongs.slice(0, 10).map((song, i) => (
                           <div key={`trend-${i}`} onClick={() => playSong(song)} className="flex flex-col w-[130px] shrink-0 cursor-pointer group active:scale-95 transition-all">
                             <div className="relative w-[130px] h-[130px] mb-2 rounded-2xl overflow-hidden shadow-lg">
@@ -1894,8 +1870,8 @@ export default function App() {
                               <div className="absolute top-2 left-2 bg-black/60 backdrop-blur-sm text-white text-[10px] font-black px-2 py-0.5 rounded-full">#{i + 1}</div>
                               <div className="absolute inset-0 bg-gradient-to-t from-black/50 via-transparent to-transparent" />
                             </div>
-                            <span className="text-white text-[11px] font-semibold truncate leading-tight">{song.title}</span>
-                            <span className="text-white/40 text-[10px] truncate mt-0.5">{song.artist}</span>
+                            <span className="text-white text-[13px] font-semibold truncate leading-tight">{song.title}</span>
+                            <span className="text-white/60 text-xs truncate mt-0.5">{song.artist}</span>
                           </div>
                         ))}
                       </div>
@@ -1905,11 +1881,8 @@ export default function App() {
                   {/* Your Playlists */}
                   {playlists.length > 0 && (
                     <div className="mb-6">
-                      <div className="flex items-center justify-between mb-3">
-                        <h2 className="text-base font-bold text-white">Your Playlists</h2>
-                        <button onClick={() => setActiveTab('Playlists')} className="text-[10px] text-[#8cd92b] font-bold uppercase tracking-wider">See all</button>
-                      </div>
-                      <div className="flex overflow-x-auto gap-3 no-scrollbar pb-2">
+                      <SectionTitle onSeeAll={() => setActiveTab('Playlists')}>Your Playlists</SectionTitle>
+                      <div className="flex overflow-x-auto gap-3 no-scrollbar pb-2 -mx-6 px-6">
                         {playlists.map((pl, i) => (
                           <div key={pl.id} onClick={() => { setOpenPlaylistId(pl.id); setRenameDraft(null); setActiveTab('PlaylistDetails'); }} className="flex flex-col w-[110px] shrink-0 cursor-pointer active:scale-95 transition-all">
                             <div className="w-[110px] h-[110px] mb-2 rounded-2xl overflow-hidden shadow-lg bg-[#2a2a2a] flex items-center justify-center relative">
@@ -1923,8 +1896,8 @@ export default function App() {
                                 </div>
                               )}
                             </div>
-                            <span className="text-white text-[11px] font-semibold truncate">{pl.name}</span>
-                            <span className="text-white/40 text-[10px] mt-0.5">{pl.songs.length} songs</span>
+                            <span className="text-white text-[13px] font-semibold truncate">{pl.name}</span>
+                            <span className="text-white/60 text-xs mt-0.5">{pl.songs.length} songs</span>
                           </div>
                         ))}
                       </div>
@@ -1933,7 +1906,7 @@ export default function App() {
 
                   {/* Suggestions for you (fallback songs) */}
                   <div className="mb-24">
-                    <h2 className="text-base font-bold text-white mb-3">Suggested for You</h2>
+                    <SectionTitle>Suggested for You</SectionTitle>
                     <div className="space-y-1">
                       {fallbackSongs.slice(0, 10).map((song, i) => (
                         <div key={`sugg-${song.id}`} onClick={() => playSong(song)} className="flex items-center gap-3 p-2 rounded-xl cursor-pointer transition-all active:scale-[0.98] active:bg-white/5 group">
@@ -1949,10 +1922,10 @@ export default function App() {
                           </div>
                           <div className="flex-1 overflow-hidden">
                             <h4 className="text-white text-[13px] font-semibold truncate">{song.title}</h4>
-                            <p className="text-white/40 text-[11px] truncate mt-0.5">{song.artist}</p>
+                            <p className="text-white/60 text-xs truncate mt-0.5">{song.artist}</p>
                           </div>
                           <button onClick={(e) => { e.stopPropagation(); setShowSongOptions(song); }} className="p-2 shrink-0 opacity-100 md:opacity-0 md:group-hover:opacity-100 transition-opacity active:opacity-100">
-                            <MoreVertical size={16} className="text-white/40" />
+                            <MoreVertical size={16} className="text-white/60" />
                           </button>
                         </div>
                       ))}
@@ -1965,13 +1938,13 @@ export default function App() {
 
           {/* FAVORITES VIEW */}
           {activeTab === 'Favorites' && (
-            <div className="overflow-x-hidden min-h-screen bg-[#121212] animate-fade-in animate-slide-up-premium">
-              <div className="px-5 pt-12 pb-6 flex flex-col justify-end" style={{ background: `linear-gradient(to bottom, ${dominantColor}dd 0%, #121212 100%)` }}>
+            <div className="overflow-x-hidden min-h-screen bg-surface animate-fade-in animate-slide-up-premium">
+              <div className="px-5 pt-12 pb-6 flex flex-col justify-end" style={{ background: `linear-gradient(to bottom, ${dominantColor}66 0%, var(--color-surface) 100%)` }}>
                 <div onClick={() => setActiveTab('Home')} className="mb-6 bg-black/20 w-11 h-11 rounded-full flex items-center justify-center cursor-pointer hover:bg-black/40 active:scale-95 transition-all">
                   <ArrowLeft size={20} className="text-white" />
                 </div>
-                <h1 className="text-3xl font-bold text-white tracking-widest leading-tight">Liked Songs</h1>
-                <p className="text-sm text-[#d1c4e9] mt-2 mb-4 font-medium">{favorites.length} songs</p>
+                <h1 className="text-3xl font-bold text-white tracking-tight leading-tight">Liked Songs</h1>
+                <p className="text-sm text-white/70 mt-1 mb-4 font-medium">{favorites.length} songs</p>
                 {listPlayButtons(favorites)}
               </div>
               <div className="px-4 pb-24 space-y-1">
@@ -1981,13 +1954,13 @@ export default function App() {
                   <div className="flex flex-col items-center justify-center pt-16 pb-8 text-center px-6">
                     <div className="relative mb-6">
                       <div className="w-28 h-28 rounded-full flex items-center justify-center" style={{ background: `${dominantColor}22`, border: `2px solid ${dominantColor}44` }}>
-                        <Heart size={44} className="text-[#8cd92b]" />
+                        <Heart size={44} className="text-brand" />
                       </div>
                       <div className="absolute -top-1 -right-1 text-2xl animate-bounce">🎵</div>
                       <div className="absolute -bottom-1 -left-2 text-xl animate-bounce" style={{ animationDelay: '0.2s' }}>🎶</div>
                     </div>
                     <h3 className="text-white font-bold text-lg mb-2">No liked songs yet</h3>
-                    <p className="text-white/40 text-sm leading-relaxed mb-6">Tap the ♥ heart on any song while it's playing to save it here</p>
+                    <p className="text-white/60 text-sm leading-relaxed mb-6">Tap the ♥ heart on any song while it's playing to save it here</p>
                     <button
                       onClick={() => setActiveTab('Search')}
                       className="px-6 py-3 rounded-full font-bold text-sm text-black"
@@ -2003,8 +1976,8 @@ export default function App() {
 
           {/* LISTEN HISTORY VIEW */}
           {activeTab === 'History' && (
-            <div className="overflow-x-hidden min-h-screen bg-[#121212] animate-fade-in animate-slide-up-premium">
-              <div className="px-5 pt-12 pb-6" style={{ background: `linear-gradient(to bottom, ${dominantColor}55 0%, #121212 100%)` }}>
+            <div className="overflow-x-hidden min-h-screen bg-surface animate-fade-in animate-slide-up-premium">
+              <div className="px-5 pt-12 pb-6" style={{ background: `linear-gradient(to bottom, ${dominantColor}55 0%, var(--color-surface) 100%)` }}>
                 <button onClick={() => setActiveTab('Home')} className="mb-4 w-11 h-11 bg-black/20 rounded-full flex items-center justify-center hover:bg-black/30 active:scale-95 transition-all">
                   <ArrowLeft size={18} className="text-white" />
                 </button>
@@ -2014,9 +1987,9 @@ export default function App() {
               <div className="px-4 pb-24 space-y-1">
                 {listenHistory.length === 0 ? (
                   <div className="flex flex-col items-center justify-center pt-20 text-center opacity-40">
-                    <History size={48} className="mb-4 text-gray-500" />
+                    <History size={48} className="mb-4 text-white/60" />
                     <p className="text-white font-bold">No history yet</p>
-                    <p className="text-gray-500 text-sm mt-1">Play a song to see it here</p>
+                    <p className="text-white/60 text-sm mt-1">Play a song to see it here</p>
                   </div>
                 ) : (
                   listenHistory.map((song, idx) => (
@@ -2033,14 +2006,14 @@ export default function App() {
                       </div>
                       <div className="flex-1 overflow-hidden">
                         <h4 className="font-semibold text-white text-[14px] truncate">{song.title}</h4>
-                        <p className="text-[12px] text-[#a0a0a0] truncate mt-0.5">{song.artist}</p>
+                        <p className="text-[12px] text-white/60 truncate mt-0.5">{song.artist}</p>
                       </div>
                       <div className="flex items-center gap-2 shrink-0">
-                        <p className="text-[10px] text-gray-600">
+                        <p className="text-[10px] text-white/60">
                           {song.playedAt ? new Date(song.playedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''}
                         </p>
                         <button onClick={(e) => { e.stopPropagation(); setShowSongOptions(song); }} className="p-1.5">
-                          <MoreVertical size={14} className="text-gray-500" />
+                          <MoreVertical size={14} className="text-white/60" />
                         </button>
                       </div>
                     </div>
@@ -2054,19 +2027,19 @@ export default function App() {
 
           {/* SEARCH VIEW */}
           {activeTab === 'Search' && (
-            <div className="p-4 pt-10 flex flex-col h-full bg-[#121212] animate-fade-in animate-slide-up-premium">
-              <h1 className="text-2xl font-bold text-white mb-4">Search</h1>
+            <div className="p-4 pb-0 pt-10 flex flex-col h-full bg-surface animate-fade-in animate-slide-up-premium">
+              <h1 className="text-3xl font-bold text-white tracking-tight mb-4">Search</h1>
               <div className="mb-4 shrink-0">
                 <SearchBox
                   value={searchQuery}
                   onChange={setSearchQuery}
                   onSearch={searchFor}
-                  inputClassName="w-full bg-white text-black px-4 py-[12px] pl-10 pr-12 rounded-xl outline-none font-semibold text-base shadow-lg"
+                  inputClassName="w-full h-13 bg-card text-white placeholder:text-white/55 pl-12 pr-12 rounded-full outline-none font-medium text-base border border-line focus:border-brand focus:ring-4 focus:ring-brand/15 transition-all"
                 >
-                  <Search className="absolute left-3 top-3.5 text-[#121212]" size={18} />
+                  <Search className="absolute left-4 top-4 text-brand pointer-events-none" size={20} />
                   {searchQuery && (
-                    <button type="button" aria-label="Clear search" onClick={() => { setSearchQuery(''); setSongs([]); }} className="absolute right-3 top-3.5 text-gray-400 p-0.5">
-                      <X size={18} />
+                    <button type="button" aria-label="Clear search" onClick={() => { setSearchQuery(''); setSongs([]); }} className="absolute right-1 top-1 w-11 h-11 flex items-center justify-center text-white/60 active:scale-90 transition-transform">
+                      <X size={20} />
                     </button>
                   )}
                 </SearchBox>
@@ -2075,13 +2048,13 @@ export default function App() {
               {/* Quick Genre Chips */}
               {songs.length === 0 && !loading && (
                 <div className="mb-4 shrink-0">
-                  <p className="text-xs text-white/40 font-bold uppercase tracking-wider mb-2">Browse by mood</p>
+                  <p className="text-xs text-white/60 font-bold uppercase tracking-wider mb-2">Browse by mood</p>
                   <div className="flex overflow-x-auto gap-2 no-scrollbar pb-1">
                     {GENRE_CHIPS.map((chip) => (
                       <button
                         key={chip.label}
                         onClick={() => { setSearchQuery(chip.label); searchYoutube(null, chip.query); }}
-                        className="shrink-0 px-4 py-2 rounded-full text-sm font-bold bg-[#1a1c2a] text-white border border-[#3e3e3e]/60 hover:border-[#8cd92b]/60 hover:text-[#8cd92b] active:scale-95 transition-all whitespace-nowrap"
+                        className="shrink-0 h-11 px-4 rounded-full text-sm font-semibold btn-soft text-white whitespace-nowrap"
                       >
                         {chip.label}
                       </button>
@@ -2090,14 +2063,14 @@ export default function App() {
                 </div>
               )}
 
-              <div className="flex-1 overflow-y-auto no-scrollbar pb-24 overscroll-contain">
+              <div className="flex-1 overflow-y-auto no-scrollbar overscroll-contain" style={{ paddingBottom: mobileBottomSpace }}>
                 {songs.length === 0 && searchHistory.length > 0 && (
                   <div className="mb-6 mt-2 px-1 animate-fade-in">
                     <div className="flex items-center justify-between mb-3">
                       <h3 className="text-xs font-bold text-white/50 uppercase tracking-wider">Recent</h3>
                       <button
                         onClick={() => { setSearchHistory([]); localStorage.removeItem('musicHistory'); }}
-                        className="text-[10px] uppercase font-bold text-[#8cd92b] hover:opacity-70 transition-opacity"
+                        className="text-[10px] uppercase font-bold text-brand hover:opacity-70 transition-opacity"
                       >
                         Clear All
                       </button>
@@ -2110,7 +2083,7 @@ export default function App() {
                           className="flex items-center gap-3 p-2 rounded-xl hover:bg-white/5 cursor-pointer transition-all active:scale-[0.98]"
                         >
                           <div className="w-9 h-9 bg-[#2a2a2a] rounded-lg flex items-center justify-center shrink-0">
-                            <Clock size={14} className="text-gray-500" />
+                            <Clock size={14} className="text-white/60" />
                           </div>
                           <span className="text-white text-sm font-medium truncate">{typeof item === 'string' ? item : item.title}</span>
                         </div>
@@ -2126,7 +2099,7 @@ export default function App() {
                 ) : (
                   <>
                     {(songs.length > 0 || fallbackSongs.length > 0) && (
-                      <h3 className="text-xs font-bold text-white/40 mb-3 px-1 uppercase tracking-wider">
+                      <h3 className="text-xs font-bold text-white/60 mb-3 px-1 uppercase tracking-wider">
                         {songs.length > 0 ? `${songs.length} results` : 'Suggestions for you'}
                       </h3>
                     )}
@@ -2146,13 +2119,13 @@ export default function App() {
                           <div className="flex-1 overflow-hidden">
                             <h4 className="font-semibold text-white text-[13px] truncate leading-snug">{cleanTitle(song.title)}</h4>
                             <div className="flex items-center gap-2 mt-0.5">
-                              <p className="text-[11px] text-[#a0a0a0] truncate">{song.artist?.replace(/ - Topic| VEVO/gi, '')}</p>
+                              <p className="text-xs text-white/60 truncate">{song.artist?.replace(/ - Topic| VEVO/gi, '')}</p>
                               {song.durationSeconds > 0 && (
-                                <span className="text-[10px] text-white/25 shrink-0 font-mono">{Math.floor(song.durationSeconds / 60)}:{String(song.durationSeconds % 60).padStart(2, '0')}</span>
+                                <span className="text-xs text-white/60 shrink-0 tabular-nums">{Math.floor(song.durationSeconds / 60)}:{String(song.durationSeconds % 60).padStart(2, '0')}</span>
                               )}
                             </div>
                           </div>
-                          <button onClick={(e) => { e.stopPropagation(); setShowSongOptions(song); }} className="p-2 text-gray-600 shrink-0">
+                          <button onClick={(e) => { e.stopPropagation(); setShowSongOptions(song); }} className="p-2 text-white/60 shrink-0">
                             <MoreVertical size={16} />
                           </button>
                         </div>
@@ -2169,7 +2142,7 @@ export default function App() {
         {/* NOW PLAYING FULL-SCREEN OVERLAY (Spotify/YouTube Music style slide-up) */}
         {currentSong && (
           <div
-            className="absolute inset-0 z-50 flex flex-col bg-[#121212] transition-transform duration-500 ease-[cubic-bezier(0.32,0.72,0,1)]"
+            className="absolute inset-0 z-50 flex flex-col bg-surface transition-transform duration-500 ease-[cubic-bezier(0.32,0.72,0,1)]"
             style={{ transform: isPlayerExpanded ? 'translateY(0)' : 'translateY(100%)' }}
             onTouchStart={(e) => { swipeTouchStartX.current = e.touches[0].clientX; swipeTouchStartY.current = e.touches[0].clientY; }}
             onTouchEnd={(e) => {
@@ -2193,12 +2166,12 @@ export default function App() {
             {currentSong && (
               <>
                 <div className="absolute inset-0 z-0 overflow-hidden pointer-events-none">
-                  <img src={getHighResImage(currentSong.thumbnail)} alt="bg" className="w-full h-full object-cover scale-[1.5] blur-[80px] opacity-60 transition-all duration-1000" />
+                  <img {...highResCover(currentSong.thumbnail)} alt="bg" className="w-full h-full object-cover scale-[1.5] blur-[80px] opacity-60 transition-all duration-1000" />
                 </div>
                 {/* Dynamic Gradient Overlay */}
                 <div
                   className="absolute inset-0 z-0 opacity-80 pointer-events-none mix-blend-multiply transition-all duration-1000"
-                  style={{ background: `linear-gradient(to bottom, transparent 0%, #121212 90%)` }}
+                  style={{ background: `linear-gradient(to bottom, transparent 0%, var(--color-surface) 90%)` }}
                 ></div>
                 <div className="absolute inset-0 z-0 bg-black/30 pointer-events-none"></div>
               </>
@@ -2208,15 +2181,15 @@ export default function App() {
               <div className="w-10 h-1 rounded-full bg-white/25" />
             </div>
             <div className="flex items-center justify-between px-5 pb-2 z-10 relative">
-              <button onClick={() => setIsPlayerExpanded(false)} className="p-2 -ml-2 text-white/70 hover:text-white transition-all active:scale-75">
-                <ChevronDown size={28} />
+              <button onClick={() => setIsPlayerExpanded(false)} aria-label="Close player" className="w-11 h-11 btn-soft rounded-full flex items-center justify-center text-white">
+                <ChevronDown size={24} />
               </button>
               <div className="text-center flex flex-col text-white font-semibold flex-1">
-                <span className="text-[10px] uppercase tracking-widest text-[#a0a0a0]">Now Playing</span>
-                <span className="text-xs truncate max-w-[200px] mx-auto">{currentSong?.title || 'Unknown Title'}</span>
+                <span className="text-xs font-medium text-white/60">Now Playing</span>
+                <span className="text-xs truncate max-w-[200px] mx-auto">{cleanTitle(currentSong.title)}</span>
               </div>
-              <button onClick={() => setShareCardSong(currentSong)} className="p-2 -mr-2 text-white/70 hover:text-white transition-colors">
-                <Instagram size={24} />
+              <button onClick={() => setShareCardSong(currentSong)} aria-label="Make a share card" className="w-11 h-11 btn-soft rounded-full flex items-center justify-center text-white">
+                <Instagram size={20} />
               </button>
             </div>
 
@@ -2228,7 +2201,7 @@ export default function App() {
                     setVisualizerMode(prev => (prev + 1) % 3);
                     showToast(['Visualizer: Equalizer 🎚', 'Visualizer: Halo Pulse 🟢', 'Visualizer: Minimal ⚪'][visualizerMode === 2 ? 0 : visualizerMode + 1]);
                   }}
-                  className={`mt-2 mb-2 w-[min(310px,75vw)] aspect-square relative mx-auto rounded-3xl overflow-hidden bg-[#1a1c2a] shrink-0 border border-[#ffffff1a] transition-all duration-300 ${isPlaying ? 'scale-[1.02]' : 'scale-100'}`}
+                  className={`mt-2 mb-2 w-[min(310px,75vw)] aspect-square relative mx-auto rounded-3xl overflow-hidden bg-card shrink-0 border border-[#ffffff1a] transition-[box-shadow] duration-700 ${isPlaying ? 'art-breathe' : ''}`}
                   style={{
                     boxShadow: visualizerMode !== 2 && isPlaying
                       ? `0 20px 60px -10px ${dominantColor}60, 0 0 40px ${dominantColor}50`
@@ -2236,10 +2209,10 @@ export default function App() {
                   }}
                 >
                   <img
-                    src={getHighResImage(currentSong.thumbnail)}
+                    key={currentSong.id}
+                    {...highResCover(currentSong.thumbnail)}
                     alt="Cover"
-                    className="w-full h-full object-cover block absolute inset-0 z-0 select-none pointer-events-none"
-                    onError={(e) => { e.target.src = currentSong.thumbnail || '/logo.png'; }}
+                    className="animate-fade-in w-full h-full object-cover block absolute inset-0 z-0 select-none pointer-events-none"
                   />
 
                   {visualizerMode === 0 && (
@@ -2248,16 +2221,16 @@ export default function App() {
                   )}
                 </div>
 
-                <p className="text-[10px] text-white/30 font-bold uppercase tracking-widest mt-1 mb-6">Double tap art to change theme</p>
+                <p className="text-xs text-white/50 mt-3">Double tap art to change theme</p>
 
                 {/* Song Info */}
-                <div className="w-full max-w-[340px] mt-12 mb-6 flex items-center gap-3">
+                <div key={`info-${currentSong.id}`} className="w-full max-w-[340px] mt-7 mb-4 flex items-center gap-3 rise">
                   <div className="flex-1 min-w-0">
                     <h2 className="text-[22px] font-bold text-white truncate leading-tight">{cleanTitle(currentSong.title)}</h2>
-                    <p className="text-[16px] text-[#a0a0a0] font-medium mt-1 truncate">{currentSong.artist?.replace(/ - Topic| VEVO/gi, '') || 'Unknown Artist'}</p>
+                    <p className="text-[16px] text-white/60 font-medium mt-1 truncate">{currentSong.artist?.replace(/ - Topic| VEVO/gi, '') || 'Unknown Artist'}</p>
                   </div>
-                  <div className="shrink-0 p-2">
-                    <AnimatedHeart size={24} isFavorite={favoriteIds.has(currentSong.id)} onClick={(e) => toggleFavorite(e, currentSong)} />
+                  <div className="shrink-0">
+                    <AnimatedHeart className="w-12 h-12 btn-soft rounded-full" size={22} isFavorite={favoriteIds.has(currentSong.id)} onClick={(e) => toggleFavorite(e, currentSong)} />
                   </div>
                 </div>
 
@@ -2287,73 +2260,74 @@ export default function App() {
                       }}
                     />
                   </div>
-                  <div className="flex justify-between text-[11px] text-[#a0a0a0] font-bold tracking-widest mt-3">
+                  <div className="flex justify-between text-xs text-white/60 font-bold tracking-widest mt-3">
                     <span>{formatTime(progress)}</span>
                     <span>{formatTime(duration)}</span>
                   </div>
                 </div>
 
                 {/* Controls */}
-                <div className="flex items-center justify-between w-full max-w-[340px] mt-4 mb-8">
-                  <button onClick={shuffleQueue} aria-label="Shuffle queue" className="text-[#a0a0a0] hover:text-white transition-all active:scale-75 p-2"><Shuffle size={20} /></button>
-                  <button onClick={playPrev} className="text-white hover:text-white transition-all active:scale-75 p-2"><SkipBack size={32} fill="currentColor" /></button>
+                <div className="flex items-center justify-between w-full max-w-[340px] mt-5 mb-7">
+                  <button onClick={shuffleQueue} aria-label="Shuffle queue" className="w-11 h-11 flex items-center justify-center text-white/70 transition-transform active:scale-75"><Shuffle size={20} /></button>
+                  <button onClick={playPrev} aria-label="Previous song" className="w-13 h-13 btn-soft rounded-full flex items-center justify-center text-white"><SkipBack size={24} fill="currentColor" /></button>
 
                   <button
                     onClick={togglePlay}
-                    className="w-[68px] h-[68px] flex items-center justify-center bg-white rounded-full text-black hover:scale-105 active:scale-90 transition-all shadow-md"
+                    aria-label={isPlaying ? 'Pause' : 'Play'}
+                    className={`w-[76px] h-[76px] flex items-center justify-center rounded-full btn-brand ${isPlaying ? 'play-ring' : ''}`}
                   >
-                    {isPlaying ? <Pause size={30} fill="currentColor" /> : <Play size={30} fill="currentColor" className="ml-1" />}
+                    <PlayPauseIcon playing={isPlaying} size={32} />
                   </button>
 
-                  <button onClick={playNext} className="text-white hover:text-white transition-all active:scale-75 p-2"><SkipForward size={32} fill="currentColor" /></button>
-                  <button onClick={toggleRepeat} aria-label="Repeat song" aria-pressed={isRepeat} className={`${isRepeat ? 'text-[#8cd92b]' : 'text-[#a0a0a0]'} hover:text-white transition-all active:scale-75 p-2`}><Repeat size={20} /></button>
+                  <button onClick={playNext} aria-label="Next song" className="w-13 h-13 btn-soft rounded-full flex items-center justify-center text-white"><SkipForward size={24} fill="currentColor" /></button>
+                  <button onClick={toggleRepeat} aria-label="Repeat song" aria-pressed={isRepeat} className={`w-11 h-11 rounded-full flex items-center justify-center transition-all active:scale-75 ${isRepeat ? 'text-brand bg-brand/15' : 'text-white/70'}`}><Repeat size={20} /></button>
                 </div>
 
                 {/* Bottom Tool Bar */}
-                <div className="flex items-center justify-between w-full max-w-[340px] px-2 mb-8 relative">
-                  <button onClick={() => setShowSleepModal(true)} className={`transition-all active:scale-75 flex flex-col items-center gap-1 ${sleepMinutesLeft > 0 ? 'text-[#8cd92b]' : 'text-[#a0a0a0] hover:text-white'}`}>
+                <div className="grid grid-cols-6 w-full max-w-[340px] mb-8 relative rounded-[24px] bg-white/[0.06] border border-white/10 py-1.5">
+                  <button onClick={() => setShowSleepModal(true)} className={`tool-btn ${sleepMinutesLeft > 0 ? 'text-brand' : ''}`}>
                     <Clock size={20} className={sleepMinutesLeft > 0 ? 'animate-pulse' : ''} />
-                    {sleepMinutesLeft > 0 && <span className="text-[8px] font-bold">{sleepMinutesLeft}m</span>}
+                    <span>{sleepMinutesLeft > 0 ? `${sleepMinutesLeft}m` : 'Timer'}</span>
                   </button>
 
-                  <button onClick={() => openLyrics(currentSong)} className="text-[#a0a0a0] hover:text-white transition-all active:scale-75 flex flex-col items-center gap-1">
+                  <button onClick={() => openLyrics(currentSong)} className="tool-btn">
                     <Mic2 size={20} />
-                    <span className="text-[8px] font-bold uppercase tracking-tighter">Lyrics</span>
+                    <span>Lyrics</span>
                   </button>
 
                   {/* Speed Picker */}
                   <div className="relative">
                     <button
                       onClick={() => setShowSpeedMenu(s => !s)}
-                      className={`flex flex-col items-center gap-1 transition-all active:scale-75 ${playbackSpeed !== 1 ? 'text-[#8cd92b]' : 'text-[#a0a0a0] hover:text-white'}`}
+                      className={`tool-btn w-full ${playbackSpeed !== 1 ? 'text-brand' : ''}`}
                     >
                       <Gauge size={20} />
-                      <span className="text-[8px] font-bold">{playbackSpeed}x</span>
+                      <span>{playbackSpeed}x</span>
                     </button>
                     {showSpeedMenu && (
-                      <div className="absolute bottom-10 left-1/2 -translate-x-1/2 bg-[#1a1c2a] border border-[#262837] rounded-2xl shadow-2xl p-2 z-50 flex flex-col gap-1 min-w-[80px]">
+                      <div className="absolute bottom-16 left-1/2 -translate-x-1/2 bg-card border border-line rounded-2xl shadow-2xl p-2 z-50 flex flex-col gap-1 min-w-[80px]">
                         {[0.5, 0.75, 1, 1.25, 1.5, 2].map(s => (
                           <button key={s} onClick={() => { setPlaybackSpeed(s); setShowSpeedMenu(false); showToast(`Speed: ${s}x 🎚️`, 'info'); }}
-                            className={`text-sm font-bold px-3 py-1.5 rounded-xl transition-all ${playbackSpeed === s ? 'bg-[#8cd92b] text-black' : 'text-white hover:bg-[#262837]'}`}
+                            className={`text-sm font-bold px-3 py-1.5 rounded-xl transition-all ${playbackSpeed === s ? 'bg-brand text-black' : 'text-white hover:bg-line'}`}
                           >{s}x</button>
                         ))}
                       </div>
                     )}
                   </div>
 
-                  <button onClick={() => shareSong(currentSong)} className="text-[#a0a0a0] hover:text-white transition-all active:scale-75 flex flex-col items-center gap-1">
+                  <button onClick={() => shareSong(currentSong)} className="tool-btn">
                     <Share2 size={20} />
-                    <span className="text-[8px] font-bold uppercase tracking-tighter">Share</span>
+                    <span>Share</span>
                   </button>
 
-                  <button onClick={() => document.getElementById('up-next')?.scrollIntoView({ behavior: 'smooth' })} className="text-[#a0a0a0] hover:text-white transition-all active:scale-75 flex flex-col items-center gap-1">
+                  <button onClick={() => document.getElementById('up-next')?.scrollIntoView({ behavior: 'smooth' })} className="tool-btn">
                     <List size={20} />
-                    <span className="text-[8px] font-bold uppercase tracking-tighter">Queue</span>
+                    <span>Queue</span>
                   </button>
 
-                  <button onClick={() => openInYouTubeMusic(currentSong)} aria-label="Open in YouTube Music" className="text-[#a0a0a0] hover:text-white transition-all active:scale-75 flex flex-col items-center gap-1">
+                  <button onClick={() => openInYouTubeMusic(currentSong)} aria-label="Open in YouTube Music" className="tool-btn">
                     <Headphones size={20} />
-                    <span className="text-[8px] font-bold uppercase tracking-tighter">YT Music</span>
+                    <span>YT Music</span>
                   </button>
                 </div>
 
@@ -2361,7 +2335,7 @@ export default function App() {
                 {queue.length > 0 && (
                   <div id="up-next" className="w-full max-w-[340px] mt-2 mb-8 text-left">
                     <div className="flex items-center justify-between text-[14px] font-bold text-white mb-4">
-                      <span className="bg-[#1a1a1a] px-4 py-1.5 rounded-full shadow-sm border border-[#262837] flex items-center gap-2">Up Next {queueMood && `· ${MOOD_LABELS[queueMood]}`} <List size={14} className="text-white" /></span>
+                      <span className="flex items-center gap-2 text-lg tracking-tight"><span className="w-1 h-5 rounded-full bg-gradient-to-b from-brand to-accent" />Up Next {queueMood && `· ${MOOD_LABELS[queueMood]}`}</span>
                       {isFetchingQueue && <div className="w-3 h-3 border-2 border-white border-t-transparent rounded-full animate-spin"></div>}
                     </div>
 
@@ -2379,17 +2353,18 @@ export default function App() {
                           <div className="flex-1 overflow-hidden">
                             <h4 className="font-semibold text-white text-[13px] truncate leading-snug">{cleanTitle(song.title)}</h4>
                             <div className="flex items-center gap-2 mt-0.5">
-                              <p className="text-[11px] text-[#a0a0a0] truncate">{song.artist?.replace(/ - Topic| VEVO/gi, '') || 'Unknown'}</p>
+                              <p className="text-xs text-white/60 truncate">{song.artist?.replace(/ - Topic| VEVO/gi, '') || 'Unknown'}</p>
                               {song.durationSeconds > 0 && (
-                                <span className="text-[10px] text-white/25 shrink-0 font-mono">{Math.floor(song.durationSeconds / 60)}:{String(song.durationSeconds % 60).padStart(2, '0')}</span>
+                                <span className="text-xs text-white/60 shrink-0 tabular-nums">{Math.floor(song.durationSeconds / 60)}:{String(song.durationSeconds % 60).padStart(2, '0')}</span>
                               )}
                             </div>
                           </div>
                           <button
                             onClick={(e) => { e.stopPropagation(); setQueue(prev => prev.filter(q => q.id !== song.id)); }}
-                            className="p-2 text-gray-600 hover:text-red-400 transition-colors shrink-0"
+                            aria-label="Remove from queue"
+                            className="w-11 h-11 -mr-2 flex items-center justify-center text-white/50 active:text-red-400 transition-colors shrink-0"
                           >
-                            <X size={13} />
+                            <X size={16} />
                           </button>
                         </div>
                       ))}
@@ -2400,7 +2375,7 @@ export default function App() {
             ) : (
               <div className="flex-1 flex flex-col items-center justify-center text-center px-8 z-10">
                 <div className="w-32 h-32 bg-[#2a2a2a] rounded-full flex items-center justify-center mb-6">
-                  <Music size={40} className="text-[#a0a0a0]" />
+                  <Music size={40} className="text-white/60" />
                 </div>
                 <h3 className="text-lg font-bold text-white">No Track Selected</h3>
               </div>
@@ -2410,17 +2385,17 @@ export default function App() {
 
         {/* SLEEP TIMER MODAL */}
         {showSleepModal && (
-          <div className="absolute inset-0 z-50 bg-[#121422]/90 backdrop-blur-sm flex flex-col justify-end transition-all">
-            <div className="bg-[#1a1c2a] rounded-t-3xl p-6 border-t border-[#262837] animate-slide-up shadow-[0_-20px_40px_rgba(0,0,0,0.5)]">
+          <div className="absolute inset-0 z-50 bg-panel/90 backdrop-blur-sm flex flex-col justify-end transition-all">
+            <div className="bg-card rounded-t-3xl p-6 border-t border-line animate-slide-up shadow-[0_-20px_40px_rgba(0,0,0,0.5)]">
               <div className="flex items-center justify-between mb-6">
-                <h3 className="text-white font-bold text-lg flex items-center gap-2"><Clock size={20} className="text-[#8cd92b]" /> Sleep Timer</h3>
-                <button onClick={() => setShowSleepModal(false)} className="p-2 bg-[#262837] rounded-full text-gray-400 hover:text-white transition-colors">
+                <h3 className="text-white font-bold text-lg flex items-center gap-2"><Clock size={20} className="text-brand" /> Sleep Timer</h3>
+                <button onClick={() => setShowSleepModal(false)} className="p-2 bg-line rounded-full text-gray-400 hover:text-white transition-colors">
                   <X size={16} />
                 </button>
               </div>
-              <div className="space-y-3 pb-6 border-b border-[#262837] mb-6">
+              <div className="space-y-3 pb-6 border-b border-line mb-6">
                 {[15, 30, 45, 60].map(mins => (
-                  <button key={mins} onClick={() => { setSleepEndsAt(Date.now() + mins * 60000); setShowSleepModal(false); showToast(`Music stops in ${mins} minutes`, 'success'); }} className="w-full flex items-center justify-between p-4 bg-[#262837]/50 hover:bg-[#262837] rounded-2xl text-white font-medium transition-colors border border-transparent hover:border-[#8cd92b]/50">
+                  <button key={mins} onClick={() => { setSleepEndsAt(Date.now() + mins * 60000); setShowSleepModal(false); showToast(`Music stops in ${mins} minutes`, 'success'); }} className="w-full flex items-center justify-between p-4 bg-line/50 hover:bg-line rounded-2xl text-white font-medium transition-colors border border-transparent hover:border-brand/50">
                     <span>{mins} Minutes</span>
                   </button>
                 ))}
@@ -2439,7 +2414,7 @@ export default function App() {
           className="absolute inset-x-0 bottom-0 z-30 pointer-events-none"
           style={{
             height: currentSong ? 'calc(11.5rem + env(safe-area-inset-bottom))' : 'calc(7.5rem + env(safe-area-inset-bottom))',
-            background: 'linear-gradient(to top, #000 calc(100% - 2.5rem), transparent)'
+            background: 'linear-gradient(to top, var(--color-surface) calc(100% - 2.5rem), transparent)'
           }}
         />
 
@@ -2447,7 +2422,7 @@ export default function App() {
         {currentSong && !isPlayerExpanded && (
           <div
             onClick={() => setIsPlayerExpanded(true)}
-            className="absolute left-4 right-4 glass-dark rounded-[24px] p-3 flex items-center gap-4 shadow-[0_25px_60px_rgba(0,0,0,0.8)] z-40 cursor-pointer animate-slide-up overflow-hidden group border border-white/10"
+            className="absolute left-4 right-4 bg-card rounded-[24px] p-2.5 flex items-center gap-3 shadow-[0_25px_60px_rgba(0,0,0,0.8)] z-40 cursor-pointer animate-slide-up overflow-hidden group border border-white/10"
             style={{ bottom: 'calc(6rem + env(safe-area-inset-bottom))' }}
           >
             {/* Dynamic Ambient Glow behind art */}
@@ -2455,19 +2430,19 @@ export default function App() {
             <div className="absolute -bottom-20 -right-20 w-80 h-80 rounded-full blur-[120px] opacity-10 pointer-events-none" style={{ backgroundColor: dominantColor }} />
 
             <div className="relative w-11 h-11 shrink-0">
-              <img src={currentSong.thumbnail} alt="" className={`w-full h-full rounded-[14px] object-cover shadow-2xl ${isPlaying ? 'animate-pulse' : ''}`} />
+              <img src={currentSong.thumbnail} alt="" className={`w-full h-full rounded-full object-cover ring-2 ring-white/15 disc ${isPlaying ? '' : 'disc-paused'}`} />
             </div>
 
             <div className="flex-1 overflow-hidden">
-              <h4 className="text-white text-sm font-black truncate leading-tight tracking-tight">{cleanTitle(currentSong.title)}</h4>
-              <p className="text-[10px] text-white/40 truncate mt-0.5 font-bold uppercase tracking-widest">{currentSong.artist?.replace(/ - Topic| VEVO/gi, '')}</p>
+              <h4 className="text-white text-sm font-semibold truncate leading-tight">{cleanTitle(currentSong.title)}</h4>
+              <p className="text-xs text-white/60 truncate mt-0.5">{currentSong.artist?.replace(/ - Topic| VEVO/gi, '')}</p>
             </div>
 
             <div className="flex items-center gap-1.5 shrink-0 pr-1">
-              <button onClick={(e) => { e.stopPropagation(); togglePlay(); }} className="w-10 h-10 flex items-center justify-center bg-white text-black rounded-full active:scale-90 transition-all shadow-xl">
-                {isPlaying ? <Pause size={18} fill="black" /> : <Play size={18} fill="black" className="ml-0.5" />}
+              <button onClick={(e) => { e.stopPropagation(); togglePlay(); }} aria-label={isPlaying ? 'Pause' : 'Play'} className="w-11 h-11 flex items-center justify-center btn-brand rounded-full">
+                <PlayPauseIcon playing={isPlaying} size={20} />
               </button>
-              <button onClick={(e) => { e.stopPropagation(); playNext(); }} className="w-9 h-9 flex items-center justify-center text-white/50 active:scale-75 transition-all">
+              <button onClick={(e) => { e.stopPropagation(); playNext(); }} aria-label="Next song" className="w-11 h-11 flex items-center justify-center text-white/80 active:scale-75 transition-transform">
                 <SkipForward size={20} fill="currentColor" />
               </button>
             </div>
@@ -2484,41 +2459,41 @@ export default function App() {
 
         {/* PREMIUM FLOATING NAVIGATION ISLAND — hidden under the full player, where it covered the buttons */}
         {!(currentSong && isPlayerExpanded) && (
-        <div className="absolute bottom-6 left-1/2 -translate-x-1/2 w-[min(380px,94%)] h-16 glass-dark rounded-[26px] border border-white/10 flex items-center justify-around px-2 z-[60] shadow-[0_20px_50px_rgba(0,0,0,0.6)] animate-slide-up-premium">
-          <button onClick={() => setActiveTab('Home')} className={`flex flex-col items-center justify-center gap-1.5 transition-all w-14 h-12 rounded-2xl active:scale-90 ${activeTab === 'Home' ? 'text-[#8cd92b]' : 'text-white/30'}`}>
-            <Home size={22} variant={activeTab === 'Home' ? 'fill' : 'linear'} />
-            {activeTab === 'Home' && <div className="w-1.5 h-1.5 rounded-full bg-[#8cd92b] shadow-[0_0_10px_#8cd92b]" />}
-          </button>
-
-          <button onClick={() => setActiveTab('Search')} className={`flex flex-col items-center justify-center gap-1.5 transition-all w-14 h-12 rounded-2xl active:scale-90 ${activeTab === 'Search' ? 'text-[#8cd92b]' : 'text-white/30'}`}>
-            <Search size={22} />
-            {activeTab === 'Search' && <div className="w-1.5 h-1.5 rounded-full bg-[#8cd92b] shadow-[0_0_10px_#8cd92b]" />}
-          </button>
-
-          <button
-            onClick={() => currentSong && setIsPlayerExpanded(p => !p)}
-            className={`relative flex flex-col items-center justify-center w-14 h-12 transition-all active:scale-90 ${isPlayerExpanded ? 'text-[#8cd92b]' : currentSong ? 'text-white' : 'text-white/30'}`}
-          >
-            <div className={`p-2 rounded-full transition-all ${isPlaying ? 'bg-[#8cd92b]/10 scale-110 shadow-[0_0_20px_rgba(140,217,43,0.2)]' : ''}`}>
-              <Headphones size={22} />
-            </div>
-            {isPlaying && <span className="absolute top-2 right-2 w-2 h-2 bg-[#8cd92b] rounded-full animate-ping" />}
-          </button>
-
-          <button onClick={() => setActiveTab('Profile')} className={`flex flex-col items-center justify-center gap-1.5 transition-all w-14 h-12 rounded-2xl active:scale-90 ${activeTab === 'Profile' ? 'text-[#22c7b5]' : 'text-white/30'}`}>
-            <User size={22} />
-            {activeTab === 'Profile' && <div className="w-1.5 h-1.5 rounded-full bg-[#22c7b5] shadow-[0_0_10px_#22c7b5]" />}
-          </button>
+        <div className="absolute bottom-6 left-1/2 -translate-x-1/2 w-[min(380px,94%)] h-16 bg-card rounded-full border border-white/10 grid grid-cols-4 p-1.5 z-[60] shadow-[0_20px_50px_rgba(0,0,0,0.5)] animate-slide-up-premium">
+          {/* Highlight that slides to the open tab */}
+          <span
+            aria-hidden="true"
+            className={`absolute inset-y-1.5 left-1.5 w-[calc((100%-0.75rem)/4)] rounded-full bg-gradient-to-br from-brand/30 to-accent/25 nav-slide ${NAV_TABS.includes(activeTab) ? '' : 'opacity-0'}`}
+            style={{ transform: `translateX(${Math.max(NAV_TABS.indexOf(activeTab), 0) * 100}%)` }}
+          />
+          {[Home, Search, Headphones, User].map((Icon, i) => {
+            const tab = NAV_TABS[i];
+            const isPlayer = tab === 'Player';
+            return (
+              <button
+                key={tab}
+                onClick={() => isPlayer ? setIsPlayerExpanded(true) : setActiveTab(tab)}
+                disabled={isPlayer && !currentSong}
+                aria-current={activeTab === tab ? 'page' : undefined}
+                className={`relative flex flex-col items-center justify-center gap-0.5 rounded-full text-[11px] font-semibold transition-all active:scale-90 disabled:opacity-40 ${activeTab === tab ? 'text-brand' : 'text-white/65'}`}
+              >
+                {isPlayer && isPlaying
+                  ? <Equalizer bars={4} playing color="var(--color-brand)" barClassName="max-w-[3px]" className="h-[22px] w-[22px] flex items-end justify-center gap-[3px] pb-0.5" />
+                  : <Icon size={22} />}
+                {tab}
+              </button>
+            );
+          })}
         </div>
         )}
 
       </div >
 
       {/* App Container - Desktop Layout */}
-      <div className="hidden md:flex w-full max-w-[1300px] h-[90vh] max-h-[900px] bg-[#121422] rounded-[36px] shadow-[0_20px_80px_rgba(0,0,0,0.7)] relative overflow-hidden text-[#a0a3b1]">
+      <div className="hidden md:flex w-full max-w-[1300px] h-[90vh] max-h-[900px] bg-panel rounded-[36px] shadow-[0_20px_80px_rgba(0,0,0,0.7)] relative overflow-hidden text-[#a0a3b1]">
 
         {/* LEFT SIDEBAR */}
-        <div className="w-56 bg-[#1a1c2a] flex flex-col pt-8 pb-8 px-6 border-r border-[#262837] shrink-0 z-10">
+        <div className="w-56 bg-card flex flex-col pt-8 pb-8 px-6 border-r border-line shrink-0 z-10">
           {/* Logo */}
           <div className="flex items-center gap-3 mb-10 px-1">
             <img src="/logo.png" alt="Isai" className="h-10 w-10 object-cover rounded-xl shadow-xl" style={{ boxShadow: `0 8px 24px ${dominantColor}44` }} />
@@ -2553,9 +2528,9 @@ export default function App() {
         </div>
 
         {/* MIDDLE COLUMN */}
-        <div className="flex-1 flex flex-col overflow-hidden bg-[#121422]">
+        <div className="flex-1 flex flex-col overflow-hidden bg-panel">
           {/* Top Bar — with Search always visible at top */}
-          <div className="flex items-center gap-4 px-8 pt-6 pb-4 shrink-0 border-b border-[#1a1c2a]">
+          <div className="flex items-center gap-4 px-8 pt-6 pb-4 shrink-0 border-b border-card">
             {/* Greeting + Title */}
             <div className="shrink-0">
               <p className="text-[#6b6f80] text-[10px] font-black uppercase tracking-widest">
@@ -2570,14 +2545,14 @@ export default function App() {
                 value={searchQuery}
                 onChange={setSearchQuery}
                 onSearch={searchFor}
-                inputClassName="w-full bg-[#1a1c2a] pl-10 pr-4 py-2.5 rounded-xl outline-none text-white text-sm border border-[#262837] focus:border-[#3a3d52] transition-colors"
+                inputClassName="w-full bg-card pl-10 pr-4 py-2.5 rounded-xl outline-none text-white text-sm border border-line focus:border-[#3a3d52] transition-colors"
               >
                 <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#4a4f62]" size={15} />
               </SearchBox>
             </div>
 
             {/* Profile icon */}
-            <button onClick={() => setActiveTab('Profile')} className="w-9 h-9 bg-[#1a1c2a] rounded-full flex items-center justify-center text-[#6b6f80] hover:text-white transition-all border border-[#262837] shrink-0">
+            <button onClick={() => setActiveTab('Profile')} className="w-9 h-9 bg-card rounded-full flex items-center justify-center text-[#6b6f80] hover:text-white transition-all border border-line shrink-0">
               <User size={16} />
             </button>
           </div>
@@ -2631,8 +2606,8 @@ export default function App() {
                         <div
                           key={song.id || idx}
                           onClick={() => playSong(song, queue.length > 0)}
-                          className={`flex items-center gap-3 px-3 py-2.5 rounded-xl cursor-pointer transition-all group border border-transparent hover:border-[#262837] ${
-                            currentSong?.id === song.id ? 'bg-[#1a1c2a] border-[#262837]' : 'hover:bg-[#1a1c2a]'
+                          className={`flex items-center gap-3 px-3 py-2.5 rounded-xl cursor-pointer transition-all group border border-transparent hover:border-line ${
+                            currentSong?.id === song.id ? 'bg-card border-line' : 'hover:bg-card'
                           }`}
                         >
                           <span className="text-[11px] font-bold text-[#3a3d52] w-5 text-center shrink-0 group-hover:hidden">
@@ -2699,8 +2674,8 @@ export default function App() {
                       <div
                         key={song.id || idx}
                         onClick={() => playSong(song)}
-                        className={`flex items-center gap-3 px-3 py-2.5 rounded-xl cursor-pointer transition-all group border border-transparent hover:border-[#262837] ${
-                          currentSong?.id === song.id ? 'bg-[#1a1c2a] border-[#262837]' : 'hover:bg-[#1a1c2a]'
+                        className={`flex items-center gap-3 px-3 py-2.5 rounded-xl cursor-pointer transition-all group border border-transparent hover:border-line ${
+                          currentSong?.id === song.id ? 'bg-card border-line' : 'hover:bg-card'
                         }`}
                       >
                         <span className="text-[11px] font-bold text-[#3a3d52] w-5 text-center shrink-0 group-hover:hidden">
@@ -2773,8 +2748,8 @@ export default function App() {
                       <div
                         key={song.id || idx}
                         onClick={() => playFromList(favorites, idx)}
-                        className={`flex items-center gap-3 px-3 py-2.5 rounded-xl cursor-pointer transition-all group border border-transparent hover:border-[#262837] ${
-                          currentSong?.id === song.id ? 'bg-[#1a1c2a] border-[#262837]' : 'hover:bg-[#1a1c2a]'
+                        className={`flex items-center gap-3 px-3 py-2.5 rounded-xl cursor-pointer transition-all group border border-transparent hover:border-line ${
+                          currentSong?.id === song.id ? 'bg-card border-line' : 'hover:bg-card'
                         }`}
                       >
                         <span className="text-[11px] font-bold text-[#3a3d52] w-5 text-center shrink-0 group-hover:hidden">
@@ -2842,8 +2817,8 @@ export default function App() {
                       <div
                         key={song.id || idx}
                         onClick={() => playSong(song)}
-                        className={`flex items-center gap-3 px-3 py-2.5 rounded-xl cursor-pointer transition-all group border border-transparent hover:border-[#262837] ${
-                          currentSong?.id === song.id ? 'bg-[#1a1c2a] border-[#262837]' : 'hover:bg-[#1a1c2a]'
+                        className={`flex items-center gap-3 px-3 py-2.5 rounded-xl cursor-pointer transition-all group border border-transparent hover:border-line ${
+                          currentSong?.id === song.id ? 'bg-card border-line' : 'hover:bg-card'
                         }`}
                       >
                         <span className="text-[11px] font-bold text-[#3a3d52] w-5 text-center shrink-0 group-hover:hidden">
@@ -2952,7 +2927,7 @@ export default function App() {
                     }}
                   >
                     <img
-                      src={getHighResImage(currentSong.thumbnail)}
+                      {...highResCover(currentSong.thumbnail)}
                       alt=""
                       className={`w-full h-full object-cover transition-transform duration-700 ${isPlaying ? 'scale-[1.05]' : 'scale-100'}`}
                     />
@@ -3024,7 +2999,7 @@ export default function App() {
                   <button onClick={playNext} className="text-[#a0a3b1] hover:text-white transition-all active:scale-75 p-1">
                     <SkipForward size={22} fill="currentColor" />
                   </button>
-                  <button onClick={toggleRepeat} aria-label="Repeat song" aria-pressed={isRepeat} className={`${isRepeat ? 'text-[#8cd92b]' : 'text-[#4a4f62]'} hover:text-white transition-all active:scale-75 p-1`}>
+                  <button onClick={toggleRepeat} aria-label="Repeat song" aria-pressed={isRepeat} className={`${isRepeat ? 'text-brand' : 'text-[#4a4f62]'} hover:text-white transition-all active:scale-75 p-1`}>
                     <Repeat size={16} />
                   </button>
                 </div>
@@ -3048,7 +3023,7 @@ export default function App() {
                       className={`flex items-center gap-1.5 px-4 py-2 rounded-xl text-[11px] font-black uppercase tracking-widest transition-all ${
                         desktopRightTab === tab.id
                           ? 'text-[#0f1018]'
-                          : 'text-[#4a4f62] hover:text-white hover:bg-[#1a1c2a]'
+                          : 'text-[#4a4f62] hover:text-white hover:bg-card'
                       }`}
                       style={desktopRightTab === tab.id ? { backgroundColor: dominantColor } : {}}
                     >
@@ -3071,7 +3046,7 @@ export default function App() {
                         style={{ boxShadow: `0 8px 32px ${dominantColor}44` }}
                       >
                         <img
-                          src={getHighResImage(currentSong.thumbnail)}
+                          {...highResCover(currentSong.thumbnail)}
                           alt=""
                           className="w-full h-full object-cover"
                         />
@@ -3117,7 +3092,7 @@ export default function App() {
                           className={`flex-1 flex items-center justify-center gap-2 py-2.5 rounded-xl text-[11px] font-black uppercase tracking-wider transition-all border ${
                             favoriteIds.has(currentSong.id)
                               ? 'border-transparent text-[#0f1018]'
-                              : 'border-[#1e2030] text-[#6b6f80] hover:border-[#262837] hover:text-white'
+                              : 'border-[#1e2030] text-[#6b6f80] hover:border-line hover:text-white'
                           }`}
                           style={favoriteIds.has(currentSong.id) ? { backgroundColor: dominantColor } : {}}
                         >
@@ -3126,14 +3101,14 @@ export default function App() {
                         </button>
                         <button
                           onClick={() => shareSong(currentSong)}
-                          className="flex-1 flex items-center justify-center gap-2 py-2.5 rounded-xl text-[11px] font-black uppercase tracking-wider border border-[#1e2030] text-[#6b6f80] hover:border-[#262837] hover:text-white transition-all"
+                          className="flex-1 flex items-center justify-center gap-2 py-2.5 rounded-xl text-[11px] font-black uppercase tracking-wider border border-[#1e2030] text-[#6b6f80] hover:border-line hover:text-white transition-all"
                         >
                           <Share2 size={13} />
                           Share
                         </button>
                         <button
                           onClick={() => setDesktopRightTab('lyrics')}
-                          className="flex-1 flex items-center justify-center gap-2 py-2.5 rounded-xl text-[11px] font-black uppercase tracking-wider border border-[#1e2030] text-[#6b6f80] hover:border-[#262837] hover:text-white transition-all"
+                          className="flex-1 flex items-center justify-center gap-2 py-2.5 rounded-xl text-[11px] font-black uppercase tracking-wider border border-[#1e2030] text-[#6b6f80] hover:border-line hover:text-white transition-all"
                         >
                           <Mic2 size={13} />
                           Lyrics
@@ -3145,7 +3120,7 @@ export default function App() {
                         href={`https://www.youtube.com/watch?v=${currentSong.id}`}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="flex items-center gap-2 px-3 py-2.5 rounded-xl border border-[#1e2030] hover:border-[#262837] text-[#6b6f80] hover:text-white transition-all text-[11px] font-semibold"
+                        className="flex items-center gap-2 px-3 py-2.5 rounded-xl border border-[#1e2030] hover:border-line text-[#6b6f80] hover:text-white transition-all text-[11px] font-semibold"
                       >
                         <div className="w-5 h-5 bg-red-600 rounded-sm flex items-center justify-center shrink-0">
                           <Play size={9} fill="white" className="text-white ml-0.5" />
@@ -3209,7 +3184,7 @@ export default function App() {
           ) : (
             /* Empty state */
             <div className="flex-1 flex flex-col items-center justify-center text-center px-6 opacity-20">
-              <div className="w-20 h-20 rounded-full bg-[#1a1c2a] flex items-center justify-center mb-4">
+              <div className="w-20 h-20 rounded-full bg-card flex items-center justify-center mb-4">
                 <Music size={32} />
               </div>
               <p className="text-white font-bold text-sm">Nothing playing</p>
@@ -3224,7 +3199,7 @@ export default function App() {
         {/* Toast Notifications */}
         <div className="fixed top-4 left-0 right-0 z-[110] flex flex-col items-center gap-2 pointer-events-none px-4">
           {toasts.map(toast => (
-            <div key={toast.id} className={`flex items-center gap-3 px-4 py-3 rounded-2xl shadow-xl backdrop-blur-xl text-sm font-bold animate-slide-up-premium pointer-events-auto border ${toast.type === 'success' ? 'bg-[#1a2e1a]/90 border-[#8cd92b]/30 text-[#8cd92b]' : toast.type === 'error' ? 'bg-[#2e1a1a]/90 border-red-500/30 text-red-400' : 'bg-[#1a1a2e]/90 border-white/10 text-white/80'}`}>
+            <div key={toast.id} className={`flex items-center gap-3 px-4 py-3 rounded-2xl shadow-xl backdrop-blur-xl text-sm font-bold animate-slide-up-premium pointer-events-auto border ${toast.type === 'success' ? 'bg-[#1a2e1a]/90 border-brand/30 text-brand' : toast.type === 'error' ? 'bg-[#2e1a1a]/90 border-red-500/30 text-red-400' : 'bg-[#1a1a2e]/90 border-white/10 text-white/80'}`}>
               {toast.type === 'success' ? <CheckCircle2 size={16} /> : toast.type === 'error' ? <WifiOff size={16} /> : <Bell size={16} />}
               <span>{toast.message}</span>
             </div>
@@ -3233,10 +3208,10 @@ export default function App() {
 
         {/* LYRICS OVERLAY */}
         {lyricsView && (
-          <div className="fixed inset-0 z-[100] bg-[#121212] animate-slide-up-premium flex flex-col">
+          <div className="fixed inset-0 z-[100] bg-surface animate-slide-up-premium flex flex-col">
             <div
               className="absolute inset-0 z-0 opacity-40 blur-[120px] scale-150"
-              style={{ background: `radial-gradient(circle at 30% 30%, ${dominantColor}ff 0%, #121212 100%)` }}
+              style={{ background: `radial-gradient(circle at 30% 30%, ${dominantColor}ff 0%, var(--color-surface) 100%)` }}
             ></div>
 
             <div className="flex items-center justify-between p-6 z-10">
@@ -3278,7 +3253,7 @@ export default function App() {
         {showSongOptions && (
           <div className="fixed inset-0 z-[100] animate-fade-in">
             <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={() => setShowSongOptions(null)} />
-            <div className="absolute bottom-0 left-0 right-0 md:max-w-md md:mx-auto glass-dark rounded-t-[40px] p-6 pb-[calc(2rem + env(safe-area-inset-bottom))] border-t border-white/10 animate-slide-up shadow-[0_-20px_60px_rgba(0,0,0,0.6)]">
+            <div className="absolute bottom-0 left-0 right-0 md:max-w-md md:mx-auto glass-dark max-md:bg-card! rounded-t-[40px] p-6 pb-[calc(2rem + env(safe-area-inset-bottom))] border-t border-white/10 animate-slide-up shadow-[0_-20px_60px_rgba(0,0,0,0.6)]">
               {/* Handle */}
               <div className="flex justify-center mb-6">
                 <div className="w-12 h-1.5 rounded-full bg-white/20" />
@@ -3294,7 +3269,7 @@ export default function App() {
 
               <div className="space-y-2">
                 {[
-                  { label: favoriteIds.has(showSongOptions.id) ? 'Remove from Favorites' : 'Add to Favorites', icon: <Heart size={20} fill={favoriteIds.has(showSongOptions.id) ? '#8cd92b' : 'none'} className={favoriteIds.has(showSongOptions.id) ? 'text-[#8cd92b]' : 'text-white'} />, action: () => { toggleFavorite(null, showSongOptions); setShowSongOptions(null); } },
+                  { label: favoriteIds.has(showSongOptions.id) ? 'Remove from Favorites' : 'Add to Favorites', icon: <Heart size={20} fill={favoriteIds.has(showSongOptions.id) ? '#8cd92b' : 'none'} className={favoriteIds.has(showSongOptions.id) ? 'text-brand' : 'text-white'} />, action: () => { toggleFavorite(null, showSongOptions); setShowSongOptions(null); } },
                   { label: 'Share this Song', icon: <Share2 size={20} />, action: () => { setShareCardSong(showSongOptions); setShowSongOptions(null); } },
                   { label: 'Open in YouTube Music', icon: <Headphones size={20} />, action: () => { openInYouTubeMusic(showSongOptions); setShowSongOptions(null); } },
                   { label: 'View Lyrics', icon: <FileText size={20} />, action: () => { openLyrics(showSongOptions); setShowSongOptions(null); } },
@@ -3326,15 +3301,15 @@ export default function App() {
 
         {/* PLAYLIST MODAL */}
         {showPlaylistModal.isOpen && (
-          <div className="fixed inset-0 z-[100] bg-[#121422]/90 backdrop-blur-sm flex flex-col justify-end transition-all">
-            <div className="w-full md:max-w-md md:mx-auto bg-[#1a1c2a] rounded-t-3xl p-6 border-t border-[#262837] animate-slide-up shadow-[0_-20px_40px_rgba(0,0,0,0.5)] max-h-[80vh] flex flex-col">
+          <div className="fixed inset-0 z-[100] bg-panel/90 backdrop-blur-sm flex flex-col justify-end transition-all">
+            <div className="w-full md:max-w-md md:mx-auto bg-card rounded-t-3xl p-6 border-t border-line animate-slide-up shadow-[0_-20px_40px_rgba(0,0,0,0.5)] max-h-[80vh] flex flex-col">
               <div className="flex items-center justify-between mb-6 shrink-0">
                 <h3 className="text-white font-bold text-lg">Add to Playlist</h3>
-                <button onClick={() => setShowPlaylistModal({ isOpen: false, songInfo: null })} className="p-2 bg-[#262837] rounded-full text-gray-400 hover:text-white transition-colors">
+                <button onClick={() => setShowPlaylistModal({ isOpen: false, songInfo: null })} className="p-2 bg-line rounded-full text-gray-400 hover:text-white transition-colors">
                   <X size={16} />
                 </button>
               </div>
-              <div className="flex items-center gap-3 mb-6 bg-[#121422] p-3 rounded-2xl border border-[#262837]/50 shrink-0">
+              <div className="flex items-center gap-3 mb-6 bg-panel p-3 rounded-2xl border border-line/50 shrink-0">
                 <img src={showPlaylistModal.songInfo?.thumbnail} alt="" className="w-12 h-12 rounded-xl object-cover" />
                 <div className="flex-1 overflow-hidden pr-2">
                   <h4 className="text-white text-sm font-semibold truncate">{showPlaylistModal.songInfo?.title}</h4>
@@ -3344,9 +3319,9 @@ export default function App() {
               {createPlaylistForm}
               <div className="space-y-2 overflow-y-auto no-scrollbar flex-1 pb-4">
                 {playlists.filter(pl => !pl.isAuto).map(pl => (
-                  <div key={pl.id} onClick={() => addToPlaylist(pl.id, showPlaylistModal.songInfo)} className="flex items-center justify-between p-3 bg-[#262837]/50 hover:bg-[#262837] rounded-xl cursor-pointer transition-colors border border-transparent hover:border-[#8cd92b]/50">
+                  <div key={pl.id} onClick={() => addToPlaylist(pl.id, showPlaylistModal.songInfo)} className="flex items-center justify-between p-3 bg-line/50 hover:bg-line rounded-xl cursor-pointer transition-colors border border-transparent hover:border-brand/50">
                     <div className="flex items-center gap-3">
-                      <FolderPlus size={20} className="text-[#8cd92b]" />
+                      <FolderPlus size={20} className="text-brand" />
                       <span className="text-white text-sm font-medium">{pl.name}</span>
                     </div>
                   </div>
@@ -3367,17 +3342,17 @@ export default function App() {
             {/* The Actual Rendered Card */}
             <div
               ref={shareCardRef}
-              className="w-full max-w-[320px] aspect-[9/16] rounded-[32px] relative overflow-hidden shadow-2xl bg-[#121212] flex flex-col border border-white/20"
+              className="w-full max-w-[320px] aspect-[9/16] rounded-[32px] relative overflow-hidden shadow-2xl bg-surface flex flex-col border border-white/20"
             >
-              <img src={getHighResImage(shareCardSong.thumbnail)} alt="bg" className="absolute inset-0 w-full h-full object-cover opacity-60 blur-2xl scale-[1.5]" />
-              <div className="absolute inset-0 bg-gradient-to-b from-black/10 via-black/60 to-[#121212]" />
+              <img {...highResCover(shareCardSong.thumbnail)} alt="bg" className="absolute inset-0 w-full h-full object-cover opacity-60 blur-2xl scale-[1.5]" />
+              <div className="absolute inset-0 bg-gradient-to-b from-black/10 via-black/60 to-surface" />
 
               <div className="relative z-10 flex-1 flex flex-col items-center justify-center p-8 text-center mt-10">
-                <img src={getHighResImage(shareCardSong.thumbnail)} alt="cover" className="w-[200px] h-[200px] rounded-2xl shadow-2xl mb-8 object-cover border border-white/10" />
+                <img {...highResCover(shareCardSong.thumbnail)} alt="cover" className="w-[200px] h-[200px] rounded-2xl shadow-2xl mb-8 object-cover border border-white/10" />
                 <h3 className="text-white font-black text-2xl leading-tight mb-2 drop-shadow-md">{shareCardSong.title}</h3>
                 <p className="text-white/70 font-bold text-sm mb-4">{shareCardSong.artist}</p>
                 <div className="w-full h-1 bg-white/20 rounded-full mt-4 overflow-hidden">
-                  <div className="w-1/2 h-full bg-[#8cd92b]"></div>
+                  <div className="w-1/2 h-full bg-brand"></div>
                 </div>
               </div>
 
@@ -3392,12 +3367,12 @@ export default function App() {
 
             <button
               onClick={handleDownloadShareCard}
-              className="mt-8 bg-gradient-to-r from-purple-500 to-[#8cd92b] text-black font-black text-lg py-4 px-10 rounded-full flex items-center gap-3 shadow-[0_10px_30px_rgba(140,217,43,0.3)] active:scale-95 transition-all"
+              className="mt-8 bg-gradient-to-r from-purple-500 to-brand text-black font-black text-lg py-4 px-10 rounded-full flex items-center gap-3 shadow-[0_10px_30px_rgba(140,217,43,0.3)] active:scale-95 transition-all"
             >
               <Camera size={24} /> Save to Gallery
             </button>
             <p className="text-white/50 text-[11px] font-bold mt-4">Downloads image so you can upload to WhatsApp/Insta</p>
-            <button onClick={() => shareSong(shareCardSong)} className="mt-4 flex items-center gap-2 px-6 py-3 rounded-full bg-white/10 text-white text-sm font-bold active:scale-95 transition-all">
+            <button onClick={() => shareSong(shareCardSong)} className="mt-4 flex items-center gap-2 px-6 py-3 rounded-full btn-soft text-white text-sm font-bold">
               <Share2 size={16} /> Share song link
             </button>
           </div>
