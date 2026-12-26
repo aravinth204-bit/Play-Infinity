@@ -183,6 +183,9 @@ const fetchMix = async (params, fallbackQuery) => {
 // Song id from a shared link (/?song=...), or null
 const SHARED_SONG_ID = new URLSearchParams(window.location.search).get('song')?.match(/^[\w-]{11}$/)?.[0] ?? null;
 
+// "&play=1" (sent by the Doom assistant) also starts the song
+const SHARED_SONG_AUTOPLAY = new URLSearchParams(window.location.search).get('play') === '1';
+
 const fetchSongById = async (id) => {
   const videoUrl = `https://www.youtube.com/watch?v=${id}`;
   const res = await fetch(`https://www.youtube.com/oembed?format=json&url=${encodeURIComponent(videoUrl)}`);
@@ -393,12 +396,20 @@ export default function App() {
     if (SHARED_SONG_ID) {
       window.history.replaceState(null, '', window.location.pathname);
       localStorage.removeItem('savedProgress'); // belongs to the previous song
-      // Browsers block autoplay here, so the song is only opened: the user presses play
+      // Browsers usually block autoplay here, so a shared song is only opened: the user presses play
       fetchSongById(SHARED_SONG_ID)
         .then(song => {
           setCurrentSong(song);
           setIsPlayerExpanded(true);
           fetchQueue(song);
+          if (!SHARED_SONG_AUTOPLAY) return;
+          setIsPlaying(true);
+          // Blocked after all: show the play button again instead of pretending to play
+          setTimeout(() => {
+            if (playerRef.current?.getCurrentTime()) return;
+            setIsPlaying(false);
+            showToast('Tap play to start', 'info');
+          }, 8000);
         })
         .catch(err => {
           console.error(err);
